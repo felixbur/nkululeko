@@ -78,7 +78,7 @@ General experiment settings: paths, naming, run count, and output options.
   * lodo_runs = 1
 * **traindevtest**: set to true if you want to specify an extra dev set, that will be used for early stopping (patience) in neural net experiments.
   * traindevtest = False
-* **sample_selection**: select the samples to process (e.g. for augmentation, re-sampling, etc.): either *train*, *test*, or *all*
+* **sample_selection**: select the samples to process (e.g. for augmentation, re-sampling, etc.): either *train*, *test*, or *all*. `nkululeko.resample` additionally accepts *dev*, and includes the dev split in *all*, when `traindevtest = True` gave a separate dev set.
   * sample_selection = all
 * **export_onnx** = export the best trained model in [ONNX format](https://github.com/onnx/onnx).
   * export_onnx = False

@@ -12,7 +12,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 * `'DATA'.'type'`: `False` (nkululeko/data/dataset.py:1015), `'dummy'` (nkululeko/data/datasplitter.py:254)
 * `'EXP'.'epochs'`: `1` (nkululeko/modelrunner.py:194), `1` (nkululeko/models/model_tuned.py:66), `'50'` (nkululeko/optimizers/scheduler_factory.py:84)
 * `'EXP'.'language'`: `'en'` (nkululeko/autopredict/ap_text.py:31), `False` (nkululeko/bundle.py:101)
-* `'EXP'.'sample_selection'`: `'all'` (nkululeko/data/datasplitter.py:39), `'train'` (nkululeko/experiment.py:508), `'all'` (nkululeko/experiment.py:529), `'all'` (nkululeko/feat_extract/feats_analyser.py:419), `'all'` (nkululeko/plots.py:732), `'all'` (nkululeko/predict.py:586), `'all'` (nkululeko/resample.py:123), `'all'` (nkululeko/segment.py:242)
+* `'EXP'.'sample_selection'`: `'all'` (nkululeko/data/datasplitter.py:39), `'train'` (nkululeko/experiment.py:508), `'all'` (nkululeko/experiment.py:529), `'all'` (nkululeko/feat_extract/feats_analyser.py:419), `'all'` (nkululeko/plots.py:732), `'all'` (nkululeko/predict.py:586), `'all'` (nkululeko/resample.py:126), `'all'` (nkululeko/segment.py:242)
 * `'EXP'.'type'`: `None` (nkululeko/data/dataset.py:188), `'classification'` (nkululeko/utils/util.py:300)
 * `'EXPL'.'dist_type'`: `'hist'` (nkululeko/plots.py:201), `'kde'` (nkululeko/plots.py:521)
 * `'EXPL'.'model'`: `False` (nkululeko/explore.py:158), `"['log_reg']"` (nkululeko/feat_extract/feats_analyser.py:195)
@@ -269,7 +269,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'REPORT' | 'latex' | `'nkululeko_latex'` / `False` | nkululeko/experiment.py:91, nkululeko/reporting/latex_writer.py:39 |
 | 'REPORT' | 'show' | `'False'` | nkululeko/experiment.py:89, nkululeko/reporting/report.py:33 |
 | 'REPORT' | 'title' | `'Nkululeko report'` | nkululeko/reporting/latex_writer.py:15 |
-| 'RESAMPLE' | 'replace' | `'False'` | nkululeko/augmenting/resampler.py:36, nkululeko/resample.py:136 |
+| 'RESAMPLE' | 'replace' | `'False'` | nkululeko/augmenting/resampler.py:36, nkululeko/resample.py:149 |
 | 'RESAMPLE' | 'target' | `'resampled.csv'` | nkululeko/augmenting/resampler.py:96 |
 | 'RNN' | 'batch_size' | `'32'` | nkululeko/models/rnn_config.py:66 |
 | 'RNN' | 'bidirectional' | `False` | nkululeko/models/rnn_config.py:59 |

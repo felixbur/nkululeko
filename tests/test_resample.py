@@ -6,10 +6,12 @@ user to always pass --file, --folder, or an explicit --config.
 """
 
 import sys
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
+import nkululeko.resample as resample_mod
 from nkululeko.resample import main
 
 
@@ -50,3 +52,153 @@ class TestResampleConfigDefault:
                     main()
 
         mock_isfile.assert_called_once_with("myconf.ini")
+
+
+def _df(n):
+    return pd.DataFrame({"val": list(range(n))})
+
+
+class _FakeExperimentFactory:
+    """Builds a fake Experiment exposing just what main()'s INI path uses."""
+
+    def __init__(self, df_train, df_test, df_dev=None):
+        self._df_train = df_train
+        self._df_test = df_test
+        self._df_dev = df_dev
+
+    def __call__(self, config):
+        e = MagicMock()
+        e.name = "x"
+        e.df_train = self._df_train
+        e.df_test = self._df_test
+        e.df_dev = self._df_dev
+        return e
+
+
+class _FakeResampler:
+    """Captures the df/replace args main() would otherwise resample for real."""
+
+    captured = {}
+
+    def __init__(self, df, replace=False, **kwargs):
+        type(self).captured = {"df": df, "replace": replace}
+
+    def resample(self):
+        pass
+
+
+class TestResampleSampleSelectionDev:
+    """Regression for https://github.com/felixbur/nkululeko/issues/493:
+    resample.py used to ignore a separate dev split entirely."""
+
+    def _run(self, monkeypatch, tmp_path, sample_selection, df_train, df_test, df_dev):
+        cfg_path = tmp_path / "exp.ini"
+        cfg_path.write_text("[EXP]\nname = x\nroot = ./\n")
+
+        cfg = {"EXP": {}}
+        if sample_selection is not None:
+            cfg["EXP"]["sample_selection"] = sample_selection
+
+        monkeypatch.setattr(
+            resample_mod,
+            "Experiment",
+            _FakeExperimentFactory(df_train, df_test, df_dev),
+        )
+
+        def fake_util_factory(*args, **kwargs):
+            u = MagicMock()
+            u.config_val.side_effect = lambda section, key, default: (
+                cfg[section][key] if section in cfg and key in cfg[section] else default
+            )
+            u.error.side_effect = SystemExit
+            return u
+
+        monkeypatch.setattr(resample_mod, "Util", fake_util_factory)
+        monkeypatch.setattr(resample_mod, "Resampler", _FakeResampler)
+
+        with patch.object(sys, "argv", ["resample", "--config", str(cfg_path)]):
+            main()
+
+        return _FakeResampler.captured
+
+    def test_all_includes_dev_when_present(self, monkeypatch, tmp_path):
+        captured = self._run(
+            monkeypatch,
+            tmp_path,
+            sample_selection=None,
+            df_train=_df(2),
+            df_test=_df(3),
+            df_dev=_df(4),
+        )
+        assert captured["df"].shape[0] == 9
+
+    def test_all_without_dev_split(self, monkeypatch, tmp_path):
+        """No EXP.traindevtest -> df_dev stays None; 'all' must still work."""
+        captured = self._run(
+            monkeypatch,
+            tmp_path,
+            sample_selection=None,
+            df_train=_df(2),
+            df_test=_df(3),
+            df_dev=None,
+        )
+        assert captured["df"].shape[0] == 5
+
+    def test_all_with_empty_dev_split(self, monkeypatch, tmp_path):
+        """split3 enabled but the dev df happens to be empty: don't crash
+        or inflate the row count."""
+        captured = self._run(
+            monkeypatch,
+            tmp_path,
+            sample_selection=None,
+            df_train=_df(2),
+            df_test=_df(3),
+            df_dev=pd.DataFrame(),
+        )
+        assert captured["df"].shape[0] == 5
+
+    def test_explicit_dev_selection(self, monkeypatch, tmp_path):
+        captured = self._run(
+            monkeypatch,
+            tmp_path,
+            sample_selection="dev",
+            df_train=_df(2),
+            df_test=_df(3),
+            df_dev=_df(4),
+        )
+        assert captured["df"].shape[0] == 4
+
+    def test_explicit_dev_selection_without_dev_split_errors(
+        self, monkeypatch, tmp_path
+    ):
+        with pytest.raises(SystemExit):
+            self._run(
+                monkeypatch,
+                tmp_path,
+                sample_selection="dev",
+                df_train=_df(2),
+                df_test=_df(3),
+                df_dev=None,
+            )
+
+    def test_explicit_dev_selection_with_empty_dev_errors(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            self._run(
+                monkeypatch,
+                tmp_path,
+                sample_selection="dev",
+                df_train=_df(2),
+                df_test=_df(3),
+                df_dev=pd.DataFrame(),
+            )
+
+    def test_unknown_sample_selection_still_errors(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit):
+            self._run(
+                monkeypatch,
+                tmp_path,
+                sample_selection="bogus",
+                df_train=_df(2),
+                df_test=_df(3),
+                df_dev=None,
+            )

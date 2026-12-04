@@ -1,6 +1,10 @@
 Changelog
 =========
 
+Version 1.14.13 (26-12-04)
+-------------------------
+* fix bug: `nkululeko.resample` ignored a separate dev split entirely. With `EXP.traindevtest = True` and a dedicated dev database at a different sample rate than the model's feature extractor expects, `python -m nkululeko.resample` resampled train and test but silently left the dev split's audio untouched, so feature extraction later read it at the wrong sample rate without any warning. `EXP.sample_selection` now accepts `dev` explicitly, and `all` includes the dev split when one is present (#493)
+
 Version 1.14.12 (26-12-04)
 -------------------------
 * fix bug: with `[EXP] traindevtest = True`, `MODEL.type = mlp_reg`'s final "test" result was the **dev** score again, not the real test score (e.g. an Acted-Stress test set reported CCC 0.88, the dev CCC, instead of the true test CCC 0.35). `MLP_Reg_model` had no `reset_test()` override, so the base `Model.reset_test()` only replaced `df_test`/`feats_test` and left `testloader` built on the dev set from training. `MLP_Reg_model.reset_test()` now rebuilds the loader too, matching `MLPModel` (classification), which was unaffected. Contributed by PandaHUN777 (#496, fixes #495)
