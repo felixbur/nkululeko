@@ -1,6 +1,10 @@
 Changelog
 =========
 
+Version 1.14.11 (26-12-04)
+-------------------------
+* fix bug: with `[EXP] traindevtest = True`, `MODEL.type = mlp_reg`'s final "test" result was the **dev** score again, not the real test score (e.g. an Acted-Stress test set reported CCC 0.88, the dev CCC, instead of the true test CCC 0.35). `MLP_Reg_model` had no `reset_test()` override, so the base `Model.reset_test()` only replaced `df_test`/`feats_test` and left `testloader` built on the dev set from training. `MLP_Reg_model.reset_test()` now rebuilds the loader too, matching `MLPModel` (classification), which was unaffected. Contributed by PandaHUN777 (#496, fixes #495)
+
 Version 1.14.10 (26-11-18)
 -------------------------
 * fix bug: a CSV-backed database (`DATA.<name>.type = csv`) with a missing value in its `file` column (e.g. a `process_database.py`-style script run before the real audio is available) crashed deep inside `os.path.join()` with `TypeError: join() argument must be str, bytes, or os.PathLike object, not 'NAType'`, once `DATA.<name>.audio_path` was joined onto the index in `Dataset_CSV.load()`. It now raises a clear error naming the database and the number of affected rows right after the index is built, before that join
