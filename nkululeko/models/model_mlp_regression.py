@@ -318,3 +318,7 @@ class MLP_Reg_model(Model):
             logits = self.model(features.to(self.device)).reshape(-1)
         a = logits.cpu().numpy()
         return a[0]
+
+    def reset_test(self, df_test, feats_test):
+        """Switch evaluation to a different split and rebuild its loader."""
+        self.set_testdata(df_test, feats_test)
