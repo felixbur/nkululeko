@@ -15,7 +15,6 @@ from nkululeko.experiment_context import (
     use_context,
 )
 
-
 _STATE_FIELDS = frozenset(
     {
         "config",
@@ -106,6 +105,18 @@ class _ContextAwareModule(types.ModuleType):
             setattr(get_context(), name, value)
             return
         super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        # pytest >= 9.2 inspects __dict__ directly rather than trusting
+        # __getattribute__/__setattr__ when deciding how monkeypatch.setattr()
+        # should undo a patch (pytest #10644); since these fields are never
+        # actually stored in the module's own __dict__, it always concludes
+        # the attribute didn't exist before and tries delattr() on teardown.
+        # Reset to the field's dataclass default instead of raising.
+        if name in _STATE_FIELDS:
+            setattr(get_context(), name, getattr(ExperimentContext(), name))
+            return
+        super().__delattr__(name)
 
 
 sys.modules[__name__].__class__ = _ContextAwareModule

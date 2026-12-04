@@ -1,4 +1,4 @@
-VERSION = "1.14.10"
+VERSION = "1.14.11"
 SAMPLING_RATE = 16000
 COL_SEX = "gender"
 COL_AGE = "age"
