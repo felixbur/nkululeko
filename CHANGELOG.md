@@ -1,9 +1,14 @@
 Changelog
 =========
 
-Version 1.14.11 (26-12-04)
+Version 1.14.12 (26-12-04)
 -------------------------
 * fix bug: with `[EXP] traindevtest = True`, `MODEL.type = mlp_reg`'s final "test" result was the **dev** score again, not the real test score (e.g. an Acted-Stress test set reported CCC 0.88, the dev CCC, instead of the true test CCC 0.35). `MLP_Reg_model` had no `reset_test()` override, so the base `Model.reset_test()` only replaced `df_test`/`feats_test` and left `testloader` built on the dev set from training. `MLP_Reg_model.reset_test()` now rebuilds the loader too, matching `MLPModel` (classification), which was unaffected. Contributed by PandaHUN777 (#496, fixes #495)
+
+Version 1.14.11 (26-12-04)
+-------------------------
+* fix bug: CI's `pytest with coverage` job failed to even collect its test modules, with `ImportError: huggingface-hub>=2.4.0,<3.0 is required ..., but found huggingface-hub==1.33.0`. Its two-step dependency install resolved a current `transformers` (and a compatible `huggingface-hub`) from `pyproject.toml` first, then `requirements-test.lock` -- a hash-pinned closure that deliberately excludes `transformers`/torch as "too heavy for CI", but still transitively pins `huggingface-hub` -- silently downgraded it again to an incompatible version. Regenerated `requirements-test.lock` from scratch (same recipe as its own header documents) so it now resolves a current, compatible `huggingface-hub`
+* fix bug: with the regenerated lockfile's newer pytest (>= 9.2), `nkululeko.glob_conf`'s compatibility module (whose legacy attributes like `target`/`config` are proxied to the active `ExperimentContext`, never actually stored in the module's own `__dict__`) crashed any test using `monkeypatch.setattr(glob_conf, <field>, ...)`, with `AttributeError: '_ContextAwareModule' object has no attribute '<field>'` during teardown. pytest >= 9.2 inspects `__dict__` directly when deciding how to undo a patch (a deliberate pytest fix, [pytest-dev/pytest#10644](https://github.com/pytest-dev/pytest/issues/10644)), so it always concludes a proxied field didn't exist before patching and calls `delattr()` on it, which `_ContextAwareModule` never implemented. It now resets the field to its dataclass default instead of raising
 
 Version 1.14.10 (26-11-18)
 -------------------------

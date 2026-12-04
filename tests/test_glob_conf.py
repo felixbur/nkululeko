@@ -190,3 +190,37 @@ class TestGlobConf:
 
         assert "config" in namespace
         assert "labels" in namespace
+
+    def test_delattr_on_state_field_resets_to_default(self):
+        """A state field is never actually stored in the module's own
+        __dict__ (it's proxied to the active ExperimentContext), so
+        pytest >= 9.2's monkeypatch.setattr() undo -- which inspects
+        __dict__ directly rather than trusting __getattribute__ (pytest
+        #10644) -- always concludes the field didn't exist before and
+        calls delattr() on teardown. That must not raise."""
+        glob_conf.set_target("emotion")
+        assert glob_conf.target == "emotion"
+
+        del glob_conf.target
+
+        assert glob_conf.target is None
+
+    def test_delattr_matches_monkeypatch_undo_exactly(self):
+        """Reproduces pytest>=9.2's own undo() sequence directly, instead
+        of relying on the monkeypatch fixture (whose own teardown would
+        mask the bug this guards against)."""
+        glob_conf.config = {"DATA": {}}
+
+        setattr(glob_conf, "config", {"DATA": {"target": "none"}})
+        delattr(glob_conf, "config")  # must not raise AttributeError
+
+        assert glob_conf.config is None
+
+    def test_delattr_on_non_state_attribute_still_raises(self):
+        """Only the proxied state fields get the reset-to-default
+        treatment; deleting an attribute that was never set at all
+        behaves like a normal module."""
+        import pytest
+
+        with pytest.raises(AttributeError):
+            del glob_conf.not_a_real_attribute
