@@ -114,23 +114,36 @@ def main():
             # Load the data
             expr.load_datasets()
 
-            # Split into train and test
+            # Split into train and test (and dev, if EXP.traindevtest is set)
             expr.fill_train_and_tests()
+            has_dev = expr.df_dev is not None and not expr.df_dev.empty
+            dev_shape_msg = f", dev shape: {expr.df_dev.shape}" if has_dev else ""
             util.debug(
-                f"train shape : {expr.df_train.shape}, test shape:{expr.df_test.shape}"
+                f"train shape : {expr.df_train.shape}, test shape:"
+                f" {expr.df_test.shape}{dev_shape_msg}"
             )
 
             sample_selection = util.config_val("EXP", "sample_selection", "all")
             if sample_selection == "all":
-                df = pd.concat([expr.df_train, expr.df_test])
+                dfs = [expr.df_train, expr.df_test]
+                if has_dev:
+                    dfs.append(expr.df_dev)
+                df = pd.concat(dfs)
             elif sample_selection == "train":
                 df = expr.df_train
             elif sample_selection == "test":
                 df = expr.df_test
+            elif sample_selection == "dev":
+                if not has_dev:
+                    util.error(
+                        "no dev split available (requires EXP.traindevtest = True"
+                        " and a database with split_strategy = dev)"
+                    )
+                df = expr.df_dev
             else:
                 util.error(
                     f"unknown selection specifier {sample_selection}, should be [all |"
-                    " train | test]"
+                    " train | test | dev]"
                 )
             util.debug(f"resampling {sample_selection}: {df.shape[0]} samples")
             replace = util.config_val("RESAMPLE", "replace", "False")
