@@ -28,3 +28,29 @@ Found 8 December 2026 while designing F1. Not fixed yet.
 
 3. **Minor:** the `print(f"Number of {name} samples: ...")` line runs after
    the inner loop, so it reports the size of the last audio type only.
+
+## CNN load-path test fails on GPU machines: small upstream fix
+
+Found 8 December 2026 while running `pytest tests/` for F1a. Not fixed yet.
+
+`tests/models/test_model_cnn_load_path.py::test_load_path_builds_a_usable_model`
+fails on a machine with a GPU:
+
+```
+RuntimeError: Input type (torch.FloatTensor) and weight type
+(torch.cuda.FloatTensor) should be the same
+```
+
+*Cause:* `CNNModel.load_path` moves the model to the GPU when one is
+available, but the test builds its input with `torch.rand(2, 3, 256, 256)`,
+which stays on the CPU. CI installs CPU-only torch, so the test passes there.
+With the GPU hidden (`CUDA_VISIBLE_DEVICES=""`) it passes on the A100 server
+too.
+
+*Why it matters:* `pytest tests/` on the A100 server always shows this one
+failure, which can hide a real one.
+
+*Fix:* create the test input on the model's device, e.g.
+`torch.rand(2, 3, 256, 256, device=next(model.model.parameters()).device)`.
+A small, separate upstream pull request from upstream `main` (only with
+abou's OK).
