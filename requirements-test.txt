@@ -20,6 +20,10 @@ diffsptk>=3.3.1
 imbalanced-learn
 shap>=0.51.0
 splitutils>=0.0.1
+# nkululeko[autostudy] extra (tests/autostudy/)
+pydantic>=2.0
+jsonschema>=4.0
+pyyaml>=6.0
 pytest>=7.0.0
 pytest-cov>=4.0.0
 
