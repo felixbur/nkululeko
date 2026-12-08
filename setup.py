@@ -72,6 +72,12 @@ setup(
             # python_full_version >= '3.14' and sys_platform == 'darwin'.
             "shap>=0.51.0 ; python_version >= '3.11'",
         ],
+        "autostudy": [
+            # Only needed by nkululeko.autostudy (study form, JSON Schema, YAML).
+            "pydantic>=2.0",
+            "jsonschema>=4.0",
+            "pyyaml>=6.0",
+        ],
         "all": [
             "torch>=1.0.0",
             "torchvision>=0.10.0",
