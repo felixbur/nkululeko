@@ -106,6 +106,8 @@ others/
 *.pt
 *.ckpt
 *.json
+# Exception: the generated config key inventory (scripts/gen_defaults_table.py)
+!nkululeko/config_keys.json
 .*
 # Exception: .* above also matches .github (and everything under it) as a
 # path segment, which silently hid new files under .github/workflows/ from

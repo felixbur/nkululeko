@@ -26,14 +26,23 @@ section as a list of candidates worth a human look, not a bug list.
 Only git-tracked files under nkululeko/ are scanned, via `git ls-files`,
 so untracked scratch/WIP files never pollute the generated reference.
 
+The same scan also writes a machine-readable key inventory,
+nkululeko/config_keys.json: every INI key Nkululeko reads, by section, with
+the kind of value it expects. Besides config_val*() calls it also finds keys
+read directly from the config object (config["S"]["k"],
+config["S"].get("k"), "k" in config["S"], config.has_option("S", "k")),
+because several core keys (EXP.name, DATA.databases, FEATS.features) are
+only read that way. Tools can use it to catch misspelled keys.
+
 Usage:
     python scripts/gen_defaults_table.py             # print the doc to stdout
-    python scripts/gen_defaults_table.py --write      # (re)write the reference file
-    python scripts/gen_defaults_table.py --check      # exit 1 if the reference file is stale (for CI)
+    python scripts/gen_defaults_table.py --write      # (re)write the reference file and key inventory
+    python scripts/gen_defaults_table.py --check      # exit 1 if either file is stale (for CI)
 """
 
 import argparse
 import ast
+import json
 import pathlib
 import subprocess
 import sys
@@ -41,6 +50,7 @@ from collections import defaultdict
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUTPUT_DOC = REPO_ROOT / "docs" / "source" / "config_defaults_reference.md"
+OUTPUT_KEYS = REPO_ROOT / "nkululeko" / "config_keys.json"
 
 # method name -> name of its first (namespace) positional param.
 # config_val_data's first param is a dataset name, not an [EXP]-style
@@ -138,6 +148,227 @@ def scan():
     return rows
 
 
+# --- Key inventory -----------------------------------------------------------
+
+# Sections whose keys are free-form: any key is valid there.
+OPEN_SECTIONS = {
+    "FLAGS": "flags.py runs one experiment per combination of the listed values; "
+    "every key in the section is a parameter name",
+    "OPTIM": "optimizationrunner.py treats every key in the section as a "
+    "hyperparameter to search",
+}
+
+# Keys the scanner cannot find (read through a name built at run time) but
+# that are valid. Each entry needs a reason. Format: (section, key): reason.
+EXTRA_KEYS = {}
+
+# The kind of value each config_val*() method expects.
+KIND_BY_METHOD = {
+    "config_val": "any",
+    "config_val_bool": "bool",
+    "config_val_list": "list",
+    "config_val_data": "any",
+}
+
+# ConfigParser methods called as config.<method>(section, key).
+CONFIGPARSER_METHODS = {
+    "get": "any",
+    "has_option": "any",
+    "getboolean": "bool",
+    "getint": "any",
+    "getfloat": "any",
+}
+
+
+def _literal_text(node):
+    """Return the text of a string constant, or None for anything else."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _key_pattern(node):
+    """Return a key name or pattern for a key node, or None if unknown.
+
+    A plain string gives the key itself. An f-string gives a pattern with
+    "*" for each part filled in at run time: f"{ft}.model" gives "*.model".
+    Keys are lower-cased, as ConfigParser does when it reads an INI file.
+    An f-string that is only a run-time part ("*") says nothing, so it gives
+    None.
+    """
+    text = _literal_text(node)
+    if text is not None:
+        return text.lower()
+    if isinstance(node, ast.JoinedStr):
+        parts = []
+        for value in node.values:
+            constant = _literal_text(value)
+            parts.append(constant if constant is not None else "*")
+        pattern = "".join(parts).lower()
+        return None if pattern.strip("*") == "" else pattern
+    return None
+
+
+def _is_config(node):
+    """True if an expression looks like the config object, e.g. self.util.config."""
+    return "config" in ast.unparse(node).lower()
+
+
+class ConfigAccessVisitor(ast.NodeVisitor):
+    """Find every place where an INI key is read, in any of five ways.
+
+    Each row records the section (None if unknown), the key or key pattern
+    (None if unknown), the expected kind of value, whether it is a per-dataset
+    key (DATA.<db>.<key>) and where it was found.
+    """
+
+    def __init__(self, relpath):
+        self.relpath = relpath
+        self.rows = []
+
+    def _add(self, node, section, key, kind, dataset=False):
+        self.rows.append(
+            {
+                "section": section,
+                "key": key,
+                "kind": kind,
+                "dataset": dataset,
+                "where": f"{self.relpath}: {ast.unparse(node)}",
+            }
+        )
+
+    def visit_Call(self, node):
+        self.generic_visit(node)
+        func = node.func
+        if not isinstance(func, ast.Attribute):
+            return
+        args = node.args
+        # 1. util.config_val*(section, key, ...)
+        if func.attr in KIND_BY_METHOD and len(args) >= 2:
+            dataset = func.attr == "config_val_data"
+            section = "DATA" if dataset else _literal_text(args[0])
+            self._add(
+                node, section, _key_pattern(args[1]), KIND_BY_METHOD[func.attr], dataset
+            )
+        # 2. config["S"].get("k", ...)
+        elif (
+            func.attr == "get"
+            and isinstance(func.value, ast.Subscript)
+            and _is_config(func.value.value)
+            and args
+        ):
+            section = _literal_text(func.value.slice)
+            self._add(node, section, _key_pattern(args[0]), "any")
+        # 3. config.get("S", "k"), config.has_option("S", "k"), ...
+        # Only upper-case section names count, so that a plain dict such as
+        # optim_config.get("model", "mlp") is not mistaken for a section.
+        elif (
+            func.attr in CONFIGPARSER_METHODS
+            and _is_config(func.value)
+            and len(args) >= 2
+        ):
+            section = _literal_text(args[0])
+            if section is not None and section.isupper():
+                self._add(
+                    node,
+                    section,
+                    _key_pattern(args[1]),
+                    CONFIGPARSER_METHODS[func.attr],
+                )
+
+    def visit_Subscript(self, node):
+        # 4. config["S"]["k"] (read or write)
+        self.generic_visit(node)
+        inner = node.value
+        if isinstance(inner, ast.Subscript) and _is_config(inner.value):
+            section = _literal_text(inner.slice)
+            if section is not None:
+                self._add(node, section, _key_pattern(node.slice), "any")
+
+    def visit_Compare(self, node):
+        # 5. "k" in config["S"]
+        self.generic_visit(node)
+        if len(node.ops) != 1 or not isinstance(node.ops[0], (ast.In, ast.NotIn)):
+            return
+        target = node.comparators[0]
+        if isinstance(target, ast.Subscript) and _is_config(target.value):
+            section = _literal_text(target.slice)
+            if section is not None:
+                self._add(node, section, _key_pattern(node.left), "any")
+
+
+def scan_access():
+    """Return the ConfigAccessVisitor rows for every tracked nkululeko/ file."""
+    rows = []
+    for relpath in tracked_python_files():
+        path = REPO_ROOT / relpath
+        try:
+            tree = ast.parse(path.read_text(), filename=relpath)
+        except SyntaxError:
+            continue  # scan() already warns about unparsable files
+        visitor = ConfigAccessVisitor(relpath)
+        visitor.visit(tree)
+        rows.extend(visitor.rows)
+    return rows
+
+
+def _merge_kind(kinds):
+    """One kind for a key read in several places: agree, or fall back to 'any'."""
+    return kinds.pop() if len(kinds) == 1 else "any"
+
+
+def build_inventory(access_rows):
+    """Turn access rows into the key inventory (a plain, JSON-ready dict)."""
+    keys = defaultdict(lambda: defaultdict(set))  # section -> key -> kinds
+    patterns = defaultdict(set)  # section -> key patterns
+    dataset_keys = defaultdict(set)  # key or pattern -> kinds
+    unresolved = set()
+    for row in access_rows:
+        section, key = row["section"], row["key"]
+        if row["dataset"]:
+            if key is None:
+                unresolved.add(row["where"])
+            elif key != "":  # key "" reads DATA.<db> itself: the dataset's path
+                dataset_keys[key].add(row["kind"])
+        elif section is None or key is None:
+            unresolved.add(row["where"])
+        elif "*" in key:
+            patterns[section].add(key)
+        else:
+            keys[section][key].add(row["kind"])
+    for (section, key), _reason in EXTRA_KEYS.items():
+        keys[section][key.lower()].add("any")
+
+    sections = {}
+    for section in sorted(set(keys) | set(patterns)):
+        sections[section] = {
+            "keys": {
+                k: _merge_kind(kinds) for k, kinds in sorted(keys[section].items())
+            },
+            "patterns": sorted(patterns[section]),
+        }
+    return {
+        "sections": sections,
+        "dataset_keys": {
+            k: _merge_kind(kinds) for k, kinds in sorted(dataset_keys.items())
+        },
+        "open_sections": dict(sorted(OPEN_SECTIONS.items())),
+        "extra_keys": {
+            f"{s}.{k}": reason for (s, k), reason in sorted(EXTRA_KEYS.items())
+        },
+        "unresolved": sorted(unresolved),
+    }
+
+
+def render_inventory(inventory):
+    """Render the key inventory as JSON text (stable order, ends with a newline)."""
+    header = {
+        "_comment": "Auto-generated by scripts/gen_defaults_table.py. Do not edit "
+        "by hand - run `python scripts/gen_defaults_table.py --write` to refresh."
+    }
+    return json.dumps({**header, **inventory}, indent=2, sort_keys=True) + "\n"
+
+
 def group_by_namespace_key(rows):
     grouped = defaultdict(list)
     for row in rows:
@@ -205,32 +436,40 @@ def render_document(rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--write", action="store_true", help="(re)write docs/source/config_defaults_reference.md"
+        "--write",
+        action="store_true",
+        help="(re)write docs/source/config_defaults_reference.md and nkululeko/config_keys.json",
     )
     parser.add_argument(
         "--check",
         action="store_true",
-        help="exit 1 if config_defaults_reference.md is out of date (for CI)",
+        help="exit 1 if either generated file is out of date (for CI)",
     )
     args = parser.parse_args()
 
     rows = scan()
     document = render_document(rows)
+    keys_json = render_inventory(build_inventory(scan_access()))
+    outputs = [(OUTPUT_DOC, document), (OUTPUT_KEYS, keys_json)]
 
     if args.check:
-        if not OUTPUT_DOC.exists() or OUTPUT_DOC.read_text() != document:
+        stale = [p for p, text in outputs if not p.exists() or p.read_text() != text]
+        for path in stale:
             print(
-                f"{OUTPUT_DOC.relative_to(REPO_ROOT)} is stale; run "
+                f"{path.relative_to(REPO_ROOT)} is stale; run "
                 "`python scripts/gen_defaults_table.py --write`",
                 file=sys.stderr,
             )
+        if stale:
             sys.exit(1)
-        print(f"{OUTPUT_DOC.relative_to(REPO_ROOT)} is up to date.")
+        for path, _text in outputs:
+            print(f"{path.relative_to(REPO_ROOT)} is up to date.")
         return
 
     if args.write:
-        OUTPUT_DOC.write_text(document)
-        print(f"Updated {OUTPUT_DOC}")
+        for path, text in outputs:
+            path.write_text(text)
+            print(f"Updated {path}")
     else:
         print(document)
 

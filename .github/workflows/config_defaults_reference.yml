@@ -10,11 +10,13 @@ on:
       - 'nkululeko/**.py'
       - 'scripts/gen_defaults_table.py'
       - 'docs/source/config_defaults_reference.md'
+      - 'nkululeko/config_keys.json'
   pull_request:
     paths:
       - 'nkululeko/**.py'
       - 'scripts/gen_defaults_table.py'
       - 'docs/source/config_defaults_reference.md'
+      - 'nkululeko/config_keys.json'
 
 jobs:
   check-defaults-reference:
@@ -27,15 +29,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check docs/source/config_defaults_reference.md is up to date
+      - name: Check the generated config reference and key inventory are up to date
         run: python scripts/gen_defaults_table.py --check
 
       - name: Show diff (if stale)
         if: failure()
         run: |
           python scripts/gen_defaults_table.py --write
-          echo "=== docs/source/config_defaults_reference.md diff ==="
-          git --no-pager diff docs/source/config_defaults_reference.md
+          echo "=== generated files diff ==="
+          git --no-pager diff docs/source/config_defaults_reference.md nkululeko/config_keys.json
           echo ""
-          echo "ERROR: docs/source/config_defaults_reference.md is out of date."
+          echo "ERROR: docs/source/config_defaults_reference.md or nkululeko/config_keys.json is out of date."
           echo "Run 'python scripts/gen_defaults_table.py --write' locally and commit the result."
