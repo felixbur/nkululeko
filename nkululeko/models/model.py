@@ -302,21 +302,63 @@ class Model(ContextAware):
         return criterion
 
     def set_model_type(self, type):
+        """Set the model family identifier.
+
+        Args:
+            type (str): Model family, e.g. ``"classic"``, ``"ann"`` or
+                ``"finetuned"``. Used by ``is_ann()`` and the model runner.
+        """
         self.model_type = type
 
     def is_ann(self):
+        """Tell whether this model is trained epoch-wise like a neural network.
+
+        Returns:
+            bool: True if the model type is ``"ann"`` or ``"finetuned"``,
+            False otherwise (e.g. classic sklearn models, trained once).
+        """
         if (self.model_type == "ann") or (self.model_type == "finetuned"):
             return True
         else:
             return False
 
     def set_testdata(self, data_df, feats_df):
+        """Set the evaluation data used by ``predict()``.
+
+        Args:
+            data_df (pandas.DataFrame): Test/dev labels, containing the
+                target column and indexed by sample (file, start, end).
+            feats_df (pandas.DataFrame): Features for the same samples. For
+                sequence models these are frame sequences, i.e. their index
+                has an extra ``frame`` level and there is one row per frame
+                rather than one per sample.
+        """
         self.df_test, self.feats_test = data_df, feats_df
 
     def reset_test(self, df_test, feats_test):
+        """Replace the evaluation data, e.g. to score another split.
+
+        Args:
+            df_test (pandas.DataFrame): Labels of the new evaluation split,
+                indexed by sample (file, start, end).
+            feats_test (pandas.DataFrame): Features of the new evaluation
+                split for the same samples. Frame sequences (sequence
+                models) carry an extra ``frame`` index level, with one row
+                per frame.
+        """
         self.df_test, self.feats_test = df_test, feats_test
 
     def set_id(self, run, epoch):
+        """Set the run/epoch identity and derive the checkpoint path.
+
+        Sets ``self.run``, ``self.epoch`` and ``self.store_path``
+        (``<model_dir>/<exp_name>_<run>_<epoch:03d>.model``), which
+        ``store()`` writes to and ``load()`` reads from.
+
+        Args:
+            run (int): Run index (repetition of the experiment).
+            epoch (int): Epoch index within the run.
+        """
         self.run = run
         self.epoch = epoch
         dir = self.util.get_path("model_dir")
@@ -537,6 +579,14 @@ class Model(ContextAware):
                     self.clf.fit(feats, labels)
 
     def get_predictions(self):
+        """Predict labels (and class probabilities) for the evaluation set.
+
+        Returns:
+            tuple: ``(predictions, probas)``. ``predictions`` is the array of
+            predicted labels or values for ``self.feats_test``. ``probas`` is
+            a DataFrame of per-class probabilities indexed like the test
+            features for classification, and None for regression.
+        """
         #        predictions = self.clf.predict(self.feats_test.to_numpy())
         if self.util.exp_is_classification():
             # make a dataframe for the class probabilities
@@ -567,6 +617,18 @@ class Model(ContextAware):
         return predictions, probas
 
     def predict(self):
+        """Predict the whole evaluation feature set and report the result.
+
+        In leave-one-group-out / x-fold mode the predictions collected during
+        training (``self.truths``, ``self.preds``) are reported instead;
+        in that case no class probabilities are available.
+
+        Returns:
+            Reporter: Report holding truths and predictions for the current
+            run/epoch. For classification outside leave-one-group-out /
+            x-fold mode it also holds the class probabilities; otherwise
+            ``probas`` is None.
+        """
         self.feats_test = self._handle_model_nan(self.feats_test, "Model, test")
         if self.logo or self.xfoldx:
             report = Reporter(
@@ -577,7 +639,6 @@ class Model(ContextAware):
                 context=self.context,
             )
             return report
-        """Predict the whole eval feature set"""
         predictions, probas = self.get_predictions()
 
         report = Reporter(
@@ -601,6 +662,12 @@ class Model(ContextAware):
         )
 
     def get_type(self):
+        """Return the model's type name.
+
+        Returns:
+            str: ``"generic"``. Most model classes inherit this unchanged;
+            only a few (e.g. the SVM and XGB models) override it.
+        """
         return "generic"
 
     def predict_sample(self, features):
@@ -624,6 +691,11 @@ class Model(ContextAware):
         return prediction
 
     def store(self):
+        """Pickle the trained classifier to ``self.store_path``.
+
+        A checksum file is written next to it and verified on load.
+        ``set_id()`` must have been called so that ``store_path`` is set.
+        """
         with open(self.store_path, "wb") as handle:
             pickle.dump(self.clf, handle)
         save_checksum(self.store_path)
@@ -634,6 +706,15 @@ class Model(ContextAware):
         return [checksum_path(model_path)]
 
     def load(self, run, epoch):
+        """Load the stored classifier for a given run and epoch.
+
+        The file is looked up in the experiment's model directory. If it does
+        not exist, an error is raised that points at ``[MODEL] save``.
+
+        Args:
+            run (int): Run index the model was stored for.
+            epoch (int): Epoch index the model was stored for.
+        """
         self.set_id(run, epoch)
         dir = self.util.get_path("model_dir")
         name = f"{self.util.get_exp_name(only_train=True)}_{self.run}_{self.epoch:03d}.model"
@@ -648,6 +729,14 @@ class Model(ContextAware):
             )
 
     def load_path(self, path, run, epoch):
+        """Load a stored classifier from an explicit file path.
+
+        Args:
+            path (str): Path of the pickled model file; its checksum is
+                verified before loading.
+            run (int): Run index to assign to this model.
+            epoch (int): Epoch index to assign to this model.
+        """
         self.set_id(run, epoch)
         verify_checksum(path)
         with open(path, "rb") as handle:

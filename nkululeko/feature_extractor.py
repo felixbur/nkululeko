@@ -71,6 +71,12 @@ class FeatureExtractor(ContextAware):
         return self.util.config_val("MODEL", "type", "") in SEQUENCE_MODEL_TYPES
 
     def pooling_stats(self):
+        """Get the statistics used to pool frame sequences to one vector.
+
+        Returns:
+            list: Statistic names from ``[FEATS] pooling`` (default
+            ``["mean", "std"]``). An unknown name raises a config error.
+        """
         return pooling_stats(self.util)
 
     def _join(self, parts):
