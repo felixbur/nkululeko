@@ -247,11 +247,12 @@ target = ['emotion', 'gender']
   * **svm**, **svr**, **xgb**, **xgr**, **bayes**, **gmm**, **knn**, **knn_reg**, **lin_reg**, **tree**, **tree_reg**: one independent model per target. The results are the same as those of separate runs on the same data, so the other targets can't improve the main one.
   * Other model types are not supported.
 * All targets are of the same kind, set by `EXP.type`: either all are categories, or (`type = regression`) all are numbers.
-* The overall result, which also selects the best epoch and run, is the score of the first target, so it can be compared with that of a run with only this target. Each target gets its own confusion matrix and result files, with the target name added to the file name.
+* The overall result, which also selects the best epoch and run, is the score of the first target, so it can be compared with that of a run with only this target. Each target gets its own confusion matrix and result files, with the target name in the file name.
 * Samples without a label for the first target are dropped. If only the label of another target is missing, the sample is still used for the remaining targets. The same goes for labels that don't occur in the training data: *speaker* can be a target with speaker-disjoint splits, it is then trained on but not evaluated.
 * *labels* selects the categories of the first target, as usual. A dictionary selects them for several targets (all are used for a target that is not in it):
-  * labels = {'emotion': ['anger', 'happiness'], 'speaker': ['3', '8', '10']}
+  * labels = {'emotion': ['anger', 'happiness'], 'speaker': [3, 8, 10]}
   * For the first target, samples with other labels are dropped. For another target, they are kept, but not used to train that target. To drop samples by the value of any column, use *db_name.filter*.
+* *bins* applies to the first target; the bins for the other targets' confusion matrices are derived from their values.
 * *db_name.mapping* with one dictionary per column changes the labels of any target; *db_name.label* applies to the first one.
 * Whether another target helps depends on the data, so compare with a run that has only the first one. Weights below 1 for the others ([MODEL.target_weights](#model)) are a good start.
 * Not supported together with several targets yet (you get an error): *tests*, *label_data*, *target_divide_by*, *type = continuous*, *db_name.scale* and *db_name.reverse*, `EXP.save_test`, `EXP.export_onnx`, `EXP.balancing`, `MODEL.logo`, `MODEL.k_fold_cross`, `PLOT.combine_per_speaker`, `PLOT.anim_progression`, and `FEATS.balancing` for *mlp*.

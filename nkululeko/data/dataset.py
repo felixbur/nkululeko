@@ -148,8 +148,12 @@ class Dataset(ContextAware):
             columns = ast.literal_eval(columns)
         else:
             columns = []
-        # Probe for standard columns, handling missing schemas gracefully
-        for col in [COL_AGE, COL_SEX, COL_SPEAKER]:
+        # Probe for standard columns, handling missing schemas gracefully;
+        # with several targets, this database may lack any but the first one
+        probed = [COL_AGE, COL_SEX, COL_SPEAKER]
+        for target in get_multi_targets(self.context)[1:]:
+            probed.append(self._check_original_target(target))
+        for col in probed:
             if col not in columns:
                 try:
                     df = db.get(col)
@@ -158,21 +162,17 @@ class Dataset(ContextAware):
                 except (KeyError, audformat.core.errors.BadKeyError):
                     # Column/scheme not defined in this database
                     pass
-        # with several targets, the others are loaded along with the first one
-        for target in get_multi_targets(self.context)[1:]:
-            col = self._check_original_target(target)
-            if col not in columns:
-                columns.append(col)
         self.util.debug(f"{self.name}: loading columns: {columns}")
         return columns
 
     def _prepare_targets(self, df):
         """With several targets, drop the samples without a label for the
-        first one and make sure there is a column for each of the others.
+        first one. Does nothing for a single target.
 
         The others are only there to help with the first one, so they may lack
-        labels: for some samples, or for a whole database. Does nothing for a
-        single target.
+        labels: for some samples, or for a whole database. In that case the
+        column is added after the split (Datasplitter), because the split must
+        not depend on the other targets, e.g. on an empty speaker column.
         """
         targets = get_multi_targets(self.context)
         if not targets or df.shape[0] == 0:
@@ -192,7 +192,6 @@ class Dataset(ContextAware):
         for target in targets[1:]:
             if target not in df.columns:
                 self.util.warn(f"{self.name}: no labels for target '{target}'")
-                df[target] = np.nan
         return df
 
     def _report_load(self):
@@ -305,6 +304,8 @@ class Dataset(ContextAware):
         if not self.util.exp_is_classification():
             self.df[self.target] = self.df[self.target].astype(float)
             for target in get_multi_targets(self.context)[1:]:
+                if target not in self.df.columns:
+                    continue
                 try:
                     self.df[target] = self.df[target].astype(float)
                 except ValueError as e:
@@ -367,8 +368,12 @@ class Dataset(ContextAware):
             self.name, "rename_speakers", False
         ):
             # we might need to append the database name to all speakers in case other databases have the same speaker names
+            no_speaker = self.df.speaker.isna()
             self.df.speaker = self.df.speaker.astype(str)
             self.df.speaker = self.df.speaker.apply(lambda x: self.name + x)
+            if COL_SPEAKER in get_multi_targets(self.context):
+                # a missing speaker is not a class to be learned
+                self.df.loc[no_speaker, COL_SPEAKER] = np.nan
 
         # check if the target variable should be reversed
         def reverse_array(d, max):

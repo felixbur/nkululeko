@@ -5,6 +5,7 @@ import os.path
 import pickle
 import secrets
 
+import numpy as np
 import pandas as pd
 from sklearn.preprocessing import LabelEncoder
 from nkululeko.experiment_context import ContextAware
@@ -16,12 +17,15 @@ from nkululeko.utils.dataframe import (
     should_reuse_split,
     split_cache_paths,
     tag_source_db,
+    write_split_targets,
 )
 from nkululeko.utils.sequences import n_segments
 from nkululeko.utils.targets import (
     get_multi_targets,
     get_other_labels,
     label_column,
+    label_text,
+    min_labels_to_evaluate,
 )
 from nkululeko.utils.util import Util
 
@@ -108,31 +112,45 @@ class Datasplitter(ContextAware):
         is_classification = self.util.exp_is_classification()
         encoders = {self.target: self.label_encoder} if is_classification else None
         for target in targets[1:]:
-            if self.df_train[target].nunique() < 2:
+            labels = {name: df[target] for name, df in splits.items()}
+            if is_classification:
+                labels = {
+                    name: values.astype("object").map(label_text, na_action="ignore")
+                    for name, values in labels.items()
+                }
+            found = sorted(labels["train"].dropna().unique())
+            if len(found) < 2:
                 self.util.error(
                     f"the train split has less than two different labels for "
-                    f"target '{target}': {list(self.df_train[target].unique())}"
+                    f"target '{target}': {found}"
                 )
             if is_classification:
-                classes = self.df_train[target].dropna()
                 selected = get_other_labels(self.context.config, target)
                 if selected:
-                    classes = classes[classes.isin(selected)]
-                    if classes.nunique() < 2:
+                    selected = [label_text(label) for label in selected]
+                    classes = [label for label in found if label in selected]
+                    if len(classes) < 2:
                         self.util.error(
                             f"less than two of the labels {selected} for target "
-                            f"'{target}' are in the train split, it has: "
-                            f"{list(self.df_train[target].dropna().unique())}"
+                            f"'{target}' are in the train split, it has: {found}"
                         )
+                else:
+                    classes = found
                 encoders[target] = LabelEncoder().fit(classes)
                 codes = {c: float(i) for i, c in enumerate(encoders[target].classes_)}
+                labels = {name: values.map(codes) for name, values in labels.items()}
             counts = []
             for name, df in splits.items():
-                labels = df[target]
-                if is_classification:
-                    labels = labels.astype("object").map(codes)
-                df[label_column(target)] = labels.astype(float)
-                counts.append(f"{name}: {labels.notna().sum()} of {df.shape[0]}")
+                df[label_column(target)] = labels[name].astype(float)
+                count = labels[name].notna().sum()
+                counts.append(f"{name}: {count} of {df.shape[0]}")
+                if name != "train" and count < min_labels_to_evaluate(
+                    is_classification
+                ):
+                    self.util.warn(
+                        f"target '{target}' is not evaluated on the {name} split: "
+                        f"{count} samples with a label known from training"
+                    )
             self.util.debug(
                 f"samples with a label for target '{target}': {', '.join(counts)}"
             )
@@ -163,11 +181,12 @@ class Datasplitter(ContextAware):
         all_datasets = list(self.datasets.values())
         store = self.util.get_path("store")
         source_mtime = latest_source_csv_mtime(self.datasets.keys(), self.util)
+        targets = get_multi_targets(self.context)
         used_cache = should_reuse_split(
             self.util,
             self.split3,
             source_mtime=source_mtime,
-            targets=get_multi_targets(self.context),
+            targets=targets,
         )
         cache_paths = split_cache_paths(store, self.split3)
 
@@ -177,10 +196,12 @@ class Datasplitter(ContextAware):
                 f"{'/dev' if self.split3 else ''} split from {store} "
                 "(set DATA.no_reuse=True to force a fresh split)"
             )
-            self.df_train = read_cached_df(cache_paths["train"], self.target)
-            self.df_test = read_cached_df(cache_paths["test"], self.target)
+            # the other targets' labels as in the run that wrote the split
+            text = targets[1:] if self.util.exp_is_classification() else []
+            self.df_train = read_cached_df(cache_paths["train"], self.target, text)
+            self.df_test = read_cached_df(cache_paths["test"], self.target, text)
             if self.split3:
-                self.df_dev = read_cached_df(cache_paths["dev"], self.target)
+                self.df_dev = read_cached_df(cache_paths["dev"], self.target, text)
         else:
             # source_db tags each row with its originating DATA section name
             # before pooling, so the pooled frames still say which database a
@@ -221,6 +242,11 @@ class Datasplitter(ContextAware):
             self.df_test = pd.concat(test_dfs) if test_dfs else pd.DataFrame()
             if self.split3:
                 self.df_dev = pd.concat(dev_dfs) if dev_dfs else pd.DataFrame()
+            # not every database has a column for the other targets
+            for df in (self.df_train, self.df_test, self.df_dev):
+                for target in targets[1:]:
+                    if df is not None and not df.empty and target not in df.columns:
+                        df[target] = np.nan
 
         # Aggregate boolean flags across all datasets (any-wins semantics):
         # a combined DataFrame is labeled / has speaker / gender / age if ANY
@@ -292,10 +318,12 @@ class Datasplitter(ContextAware):
             # Cache the exact final selection (post-filecheck, post-filter,
             # pre-label-encoding) so a later run can reuse it verbatim via
             # DATA.no_reuse (default) -- see fill_train_and_tests docstring.
+            write_split_targets(store, [])  # in case writing is interrupted
             self.df_train.to_csv(cache_paths["train"])
             self.df_test.to_csv(cache_paths["test"])
             if self.split3:
                 self.df_dev.to_csv(cache_paths["dev"])
+            write_split_targets(store, targets)
 
         # Always back up the pre-encoding labels before anything below reads
         # or transforms self.target, so class_label is reliably present

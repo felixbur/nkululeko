@@ -42,15 +42,16 @@ class ExperimentContext:
         """
         config = copy.deepcopy(self.config)
         config["DATA"]["target"] = target
+        if target != self.target:
+            # these are for the first target only
+            config["DATA"].pop("labels", None)
+            config["DATA"].pop("bins", None)
         encoder = (self.label_encoders or {}).get(target)
         labels = self.labels
-        if encoder is not None:
-            # DATA.labels names the classes of the first target only; keep it
-            # there, because its order defines the positive class
-            if target != self.target:
-                config["DATA"].pop("labels", None)
-            if "labels" not in config["DATA"]:
-                labels = list(encoder.classes_)
+        # DATA.labels is kept for the first target, because its order defines
+        # the positive class
+        if encoder is not None and "labels" not in config["DATA"]:
+            labels = list(encoder.classes_)
         return replace(
             self,
             config=config,

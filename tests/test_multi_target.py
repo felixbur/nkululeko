@@ -19,6 +19,8 @@ from nkululeko.feat_extract.feats_opensmile import Opensmileset
 from nkululeko.models.model_mlp_multi_target import MLPMultiTargetModel, MultiTargetLoss
 from nkululeko.models.model_multi_target import MultiTargetModel
 from nkululeko.nkululeko import doit
+from nkululeko.reporting.multi_target_reporter import MultiTargetReporter
+from nkululeko.reporting.reporter import Reporter
 from nkululeko.utils.errors import NkululukoError
 from nkululeko.utils.util import Util
 
@@ -271,7 +273,10 @@ def test_each_test_database_is_evaluated_for_each_target(tmp_path, model):
     results = os.listdir(f"{tmp_path}/exp/results/run_0")
     for database in ("dev", "test"):
         for target in CLASSES["target"]:
-            assert any(f.endswith(f"_{database}_test_{target}.txt") for f in results)
+            assert any(
+                f.startswith(f"{target}_") and f.endswith(f"_{database}_test.txt")
+                for f in results
+            )
 
 
 class TestCheckpoints:
@@ -439,6 +444,119 @@ class TestData:
                 DATA={"target": ["arousal", "gender"]},
                 MODEL={"type": "svr"},
             )
+
+
+class TestOtherTargetsChangeNothingElse:
+    """Cases in which another target used to affect more than its own loss."""
+
+    SPEAKER = {"target": ["emotion", "speaker"]}
+
+    def test_database_without_speakers_stays_in_the_test_split(self, tmp_path):
+        """speaker_split uses all of a database without speakers for testing."""
+        _write_data(
+            tmp_path, lambda s, df: df.drop(columns="speaker") if s == "test" else df
+        )
+        for name, target in (("one", "emotion"), ("two", ["emotion", "speaker"])):
+            data = {"target": target, "test.split_strategy": "speaker_split"}
+            expr = _load(tmp_path, name=name, DATA=data)
+            assert (len(expr.df_train), len(expr.df_test)) == (90, 45)
+        assert expr.df_test["encoded_speaker"].isna().all()
+
+    def test_renamed_missing_speaker_is_not_a_class(self, tmp_path):
+        def change(split, df):
+            df.loc[:9, "speaker"] = np.nan
+            return df
+
+        _write_data(tmp_path, change)
+        data = {**self.SPEAKER, "train.rename_speakers": True}
+        expr = _load(tmp_path, DATA=data)
+        classes = expr.label_encoders["speaker"].classes_
+        assert list(classes) == [f"traintrain{i}" for i in range(5)]
+        assert expr.df_train["encoded_speaker"].isna().sum() == 10
+
+    @pytest.mark.parametrize("selected", [["1", "2"], [1, 2]], ids=["text", "number"])
+    @pytest.mark.parametrize("missing", [False, True])
+    def test_numeric_speakers_can_be_selected(self, tmp_path, selected, missing):
+        def change(split, df):
+            df["speaker"] = df["speaker"].str[-1].astype(int)
+            if missing:  # pandas then reads the column as float
+                df.loc[:9, "speaker"] = np.nan
+            return df
+
+        _write_data(tmp_path, change)
+        data = {**self.SPEAKER, "labels": {"speaker": selected}}
+        for _ in range(2):  # the second time from the cached split
+            expr = _load(tmp_path, DATA=data)
+            assert list(expr.label_encoders["speaker"].classes_) == ["1", "2"]
+
+    def test_same_classes_from_the_cached_split(self, tmp_path):
+        """'None' and '0011' don't survive a plain pandas.read_csv()."""
+        _write_data(tmp_path)
+        mapping = {"gender": {"female": "None", "male": "0011"}}
+        data = {**CLASSES, "train.mapping": mapping, "test.mapping": mapping}
+        data["labels"] = {"gender": ["None", "0011"]}
+        codes = []
+        for _ in range(2):
+            expr = _load(tmp_path, DATA=data)
+            assert list(expr.label_encoders["gender"].classes_) == ["0011", "None"]
+            codes.append(expr.df_train["encoded_gender"].tolist())
+        assert codes[0] == codes[1]
+
+    def test_split_cached_with_labels_of_one_database_only(self, tmp_path):
+        _write_data(tmp_path)
+        data = {"dev.split_strategy": "train"}
+        kwargs = {"splits": ("train", "dev", "test")}
+        expr = _load(tmp_path, DATA={**data, "target": "emotion"}, **kwargs)
+        cache = f"{expr.util.get_path('store')}traindf.csv"
+        df = pd.read_csv(cache)
+        df.loc[df["source_db"] == "dev", "gender"] = np.nan
+        df.to_csv(cache, index=False)
+        expr = _load(tmp_path, DATA={**data, **CLASSES}, **kwargs)
+        assert expr.df_train["encoded_gender"].notna().all()
+
+    def test_split_is_reused_if_a_database_has_no_labels(self, tmp_path):
+        """Otherwise, random splits would change with every run."""
+        _write_data(
+            tmp_path, lambda s, df: df.drop(columns="gender") if s == "dev" else df
+        )
+        data = {**CLASSES, "dev.split_strategy": "random", "dev.test_size": 50}
+        kwargs = {"splits": ("train", "dev", "test"), "DATA": data}
+        first = _load(tmp_path, **kwargs).df_test.index
+        assert first.equals(_load(tmp_path, **kwargs).df_test.index)
+
+    def test_bins_are_for_the_first_target(self, tmp_path):
+        _write_data(tmp_path, lambda s, df: df.assign(valence=df["valence"] + 50))
+        data = {**VALUES, "bins": [-1000, 0, 1000]}
+        expr = _load(tmp_path, EXP=REGRESSION, DATA=data)
+        assert "bins" in expr.context.for_target("arousal").config["DATA"]
+        assert "bins" not in expr.context.for_target("valence").config["DATA"]
+
+    @pytest.mark.parametrize(
+        "model", [{"type": "lin_reg"}, {**MLP, "type": "mlp_reg"}], ids=["lin", "mlp"]
+    )
+    def test_one_labeled_test_sample(self, tmp_path, model):
+        def change(split, df):
+            if split == "test":
+                df.loc[1:, "valence"] = np.nan
+            return df
+
+        _write_data(tmp_path, change)
+        sections = {"EXP": {**REGRESSION, "epochs": 2}, "DATA": VALUES}
+        _, scores = _run(tmp_path, MODEL={**model, "measure": "ccc"}, **sections)
+        assert set(scores) == {"arousal"}
+
+    def test_long_names_do_not_overwrite_each_other(self, tmp_path):
+        _write_data(tmp_path)
+        expr = _load(tmp_path, DATA=CLASSES)
+        reports = {
+            t: Reporter([0, 1, 0], [0, 1, 1], 0, 0, context=expr.context.for_target(t))
+            for t in CLASSES["target"]
+        }
+        report = MultiTargetReporter(reports, 0, 0, context=expr.context)
+        report.print_results(0, file_name="x" * 300)
+        report.plot_confmatrix("x" * 300, 0)
+        assert len(glob.glob(f"{tmp_path}/exp/results/**/*x*.txt", recursive=True)) == 3
+        assert len(glob.glob(f"{tmp_path}/exp/images/**/*x*.png", recursive=True)) == 2
 
 
 class TestInference:

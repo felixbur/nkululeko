@@ -14,6 +14,7 @@ of their own, see label_column(), so the original columns stay as they are.
 """
 
 import ast
+import re
 
 # Types that train one network with a shared trunk and one head per target.
 MULTI_HEAD_MODEL_TYPES = frozenset({"mlp", "mlp_reg"})
@@ -136,6 +137,19 @@ def label_column(target):
     """The column with the numeric labels of a target other than the primary
     one (whose numeric labels are in the column with its own name)."""
     return f"encoded_{target}"
+
+
+def label_text(value):
+    """A label of a target other than the primary one as text. The same label
+    can come as 3, "3" or (in a column with missing values) 3.0, depending on
+    the database and on whether the split is read from its cache."""
+    return re.sub(r"^(-?\d+)\.0$", r"\1", str(value))
+
+
+def min_labels_to_evaluate(is_classification):
+    """How many labeled samples a target other than the primary one needs to
+    be evaluated: a regression report has a correlation, which needs two."""
+    return 1 if is_classification else 2
 
 
 def normalize_targets(config):

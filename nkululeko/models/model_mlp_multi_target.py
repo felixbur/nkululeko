@@ -21,6 +21,7 @@ from nkululeko.utils.targets import (
     get_multi_targets,
     get_target_weights,
     label_column,
+    min_labels_to_evaluate,
 )
 
 _REGRESSION_METRICS = {
@@ -203,8 +204,8 @@ class MLPMultiTargetModel(MLPModel):
         reports = {}
         for i, target in enumerate(self.targets):
             labeled = ~torch.isnan(truths[:, i]).numpy()
-            if not labeled.any():  # e.g. only speakers unseen in training
-                continue
+            if i > 0 and labeled.sum() < min_labels_to_evaluate(self.is_classifier):
+                continue  # e.g. only speakers unseen in training
             reports[target] = Reporter(
                 truths[labeled, i].numpy(),
                 predictions[labeled, i].numpy(),

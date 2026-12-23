@@ -2,7 +2,7 @@
 
 from nkululeko.models.model import Model
 from nkululeko.reporting.multi_target_reporter import MultiTargetReporter
-from nkululeko.utils.targets import label_column
+from nkululeko.utils.targets import label_column, min_labels_to_evaluate
 
 
 def data_for_target(target, is_main, is_classification, df, feats):
@@ -69,17 +69,16 @@ class MultiTargetModel(Model):
     def predict(self):
         """Evaluate each target on the samples that have a label for it."""
         reports = {}
+        is_classification = self.util.exp_is_classification()
         for i, (target, model) in enumerate(self.models.items()):
             df, feats = data_for_target(
-                target,
-                i == 0,
-                self.util.exp_is_classification(),
-                self.df_test,
-                self.feats_test,
+                target, i == 0, is_classification, self.df_test, self.feats_test
             )
-            if df is not None:
-                model.reset_test(df, feats)
-                reports[target] = model.predict()
+            count = 0 if df is None else df.shape[0]
+            if i > 0 and count < min_labels_to_evaluate(is_classification):
+                continue
+            model.reset_test(df, feats)
+            reports[target] = model.predict()
         return MultiTargetReporter(reports, self.run, self.epoch, context=self.context)
 
     def get_predictions(self):

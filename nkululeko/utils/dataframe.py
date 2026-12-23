@@ -1,5 +1,6 @@
 # dataframe.py - mixin for DataFrame, label, and numeric helpers
 import ast
+import json
 import os
 
 import audformat
@@ -218,7 +219,7 @@ class DataFrameMixin:
         return (values - old_min) / (old_max - old_min) * (new_max - new_min) + new_min
 
 
-def read_cached_df(storage, target):
+def read_cached_df(storage, target, text_columns=()):
     """Read a DataFrame previously written via `.to_csv()`, e.g. a cached
     train/test/dev split, handling the `audformat.utils.read_csv` edge
     cases: an empty split raises `ValueError` (-> empty DataFrame), and
@@ -229,6 +230,9 @@ def read_cached_df(storage, target):
     DataFrame as an ad-hoc attribute -- ad-hoc attributes like this never
     survive a CSV round-trip on their own, so callers that read
     `df.is_labeled` right after loading need it set here.
+
+    `text_columns` are read as they are in the file: otherwise, pandas makes
+    a number of the label "0011" and a missing value of the label "None".
     """
     try:
         df = audformat.utils.read_csv(storage)
@@ -238,6 +242,16 @@ def read_cached_df(storage, target):
         df = df.to_frame()
     elif isinstance(df, pd.Index):
         df = pd.DataFrame(index=df)
+    if text_columns:
+        text = pd.read_csv(
+            storage,
+            usecols=lambda c: c in text_columns,
+            dtype=str,
+            keep_default_na=False,
+            na_values=[""],
+        )
+        for column in text:
+            df[column] = text[column].to_numpy()
     df.is_labeled = target in df
     return df
 
@@ -269,18 +283,53 @@ def cache_has_source_db(path):
     return head.empty or "source_db" in head.columns
 
 
-def cache_has_targets(path, targets):
-    """False if the cached CSV at `path` has rows, but lacks a column for one
-    of `targets` or labels for the first one: it was written by a run that did
-    not use all of them. An empty (header-only) cache is fine as is.
+def _split_targets_path(store):
+    """File next to the cached split with the targets it was made for. Only
+    exists if there are several."""
+    return os.path.join(store, "split_targets.json")
+
+
+def write_split_targets(store, targets):
+    """Remember the targets of the split that is cached in `store` ([] for a
+    single target)."""
+    path = _split_targets_path(store)
+    if targets:
+        with open(path, "w") as f:
+            json.dump(list(targets), f)
+    elif os.path.isfile(path):
+        os.remove(path)
+
+
+def cache_has_targets(store, cache_paths, targets):
+    """True if the cached split can be used for all of `targets`: it was made
+    for them, or it happens to have their labels.
+
+    The latter is checked for each database, because a run with other targets
+    may have loaded a column for some of the databases only.
     """
     try:
-        df = pd.read_csv(path, usecols=lambda c: c in targets)
-        if pd.read_csv(path, nrows=1).empty:
-            return True
-    except (pd.errors.EmptyDataError, ValueError):
+        with open(_split_targets_path(store)) as f:
+            if json.load(f) == list(targets):
+                return True
+    except (OSError, ValueError):
+        pass
+    parts = []
+    for path in cache_paths.values():
+        try:
+            parts.append(pd.read_csv(path, low_memory=False))
+        except (pd.errors.EmptyDataError, ValueError):
+            continue
+    parts = [df for df in parts if not df.empty]
+    if not parts:
         return True
-    return set(targets) <= set(df.columns) and not df[targets[0]].isna().any()
+    if not all(set(targets) <= set(df.columns) for df in parts):
+        return False
+    df = pd.concat(parts)
+    labeled = df[list(targets)].notna()
+    return bool(
+        labeled[targets[0]].all()
+        and labeled.groupby(df["source_db"].to_numpy()).any().all(axis=None)
+    )
 
 
 def latest_source_csv_mtime(dataset_names, util):
@@ -335,7 +384,7 @@ def should_reuse_split(util, split3, source_mtime=None, targets=()):
         os.path.isfile(p) and cache_has_source_db(p) for p in cache_paths.values()
     ):
         return False
-    if targets and not all(cache_has_targets(p, targets) for p in cache_paths.values()):
+    if targets and not cache_has_targets(store, cache_paths, targets):
         util.warn(
             f"the cached train/test split has no labels for some of {targets} "
             "-- rebuilding it"

@@ -1,6 +1,8 @@
 # multi_target_reporter.py
 """Report for experiments with several targets (see nkululeko.utils.targets)."""
 
+import os
+
 from nkululeko.reporting.defines import Header
 from nkululeko.reporting.report_item import ReportItem
 from nkululeko.reporting.reporter import Reporter, _safe_path
@@ -30,10 +32,14 @@ class MultiTargetReporter(Reporter):
 
     def _target_name(self, name, target):
         """`name` for the files of `target`; None keeps the default names,
-        which already differ between the targets."""
+        which already differ between the targets. The target comes first, so
+        it is not lost if a long name is cut (see _safe_path)."""
         if name is None:
             return None
-        return f"{name}_{self.util.safe_filename_component(target)}"
+        folder, name = os.path.split(name)
+        return os.path.join(
+            folder, f"{self.util.safe_filename_component(target)}_{name}"
+        )
 
     def set_id(self, run, epoch):
         super().set_id(run, epoch)
