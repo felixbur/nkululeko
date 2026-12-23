@@ -193,6 +193,8 @@ Database loading, label mapping, and train/test split configuration.
 * **db_name.reverse.max**: max value to be used in the formula above. If omitted, the distribution will start with 0.
 * **target**: the task name, e.g. *age* or *emotion*
   * target = emotion
+  * A list trains on [several targets](#several-targets) at once:
+    * target = ['emotion', 'gender']
 * **labels**: for classification experiments: the names of the categories (is also used for regression when binning the values)
   * labels = ['anger', 'boredom', 'disgust', 'fear', 'happiness', 'neutral', 'sadness']
   * For binary classification, the order matters: the first label is treated as the negative class and the second as the positive class for sensitivity/specificity and EER reporting (see [MODEL.measure](#model)), regardless of alphabetical/encoder order.
@@ -229,6 +231,27 @@ Database loading, label mapping, and train/test split configuration.
   * check_vad = True
 * **filter.sample_selection**: restrict the filters to either [train, test, all]
   * filter.sample_selection=all
+
+#### Several targets
+
+With a list as *target* (`targets` works as well), one experiment learns several targets. Runnable example: [examples/exp_emodb_mlp_multi_target.ini](https://github.com/felixbur/nkululeko/blob/main/examples/exp_emodb_mlp_multi_target.ini)
+
+```ini
+[DATA]
+target = ['emotion', 'gender']
+```
+
+* What is trained depends on `MODEL.type`:
+  * **mlp**, **mlp_reg**: one network (multitask learning). The hidden layers are shared, and each target has its own output layer and loss. The training loss is the sum of these losses, see [MODEL.target_weights](#model).
+  * **svm**, **svr**, **xgb**, **xgr**, **bayes**, **gmm**, **knn**, **knn_reg**, **lin_reg**, **tree**, **tree_reg**: one independent model per target. The results are the same as those of separate runs on the same data.
+  * Other model types are not supported.
+* All targets are of the same kind, set by `EXP.type`: either all are categories, or (`type = regression`) all are numbers.
+* Only samples that have a label for every target are used. A warning states how many were dropped.
+* Each target gets its own confusion matrix and result files, with the target name added to the file name. The overall result, which also selects the best epoch and run, is the mean of the targets' scores. For regression with targets on different scales, use `measure = ccc` (or *pcc*): a mean of *mse* or *mae* values is dominated by the target with the largest numbers.
+* The first target is the main one: *labels* and *db_name.label* apply to it. All classes in the training data are used for the others; use *db_name.mapping* with one dictionary per column to change them.
+* Not supported together with several targets yet (you get an error): *tests*, *label_data*, *target_divide_by*, *type = continuous*, *db_name.scale* and *db_name.reverse*, `EXP.save_test`, `EXP.export_onnx`, `EXP.balancing`, `MODEL.logo`, `MODEL.k_fold_cross`, `PLOT.combine_per_speaker`, `PLOT.anim_progression`, and `FEATS.balancing` for *mlp*.
+* Of the other modules, *explore*, *augment*, *segment*, *resample* and *export* go on with the first target (with a warning); the rest, like *predict*, *test*, *optim* or *bundle*, stop with an error.
+
 ### AUGMENT
 
 Data augmentation options to artificially expand the training set.
@@ -523,6 +546,8 @@ Model and training specifications. In general, default values should work for cl
   * activation = relu
 * **layers**: specify the layer architecture for MLP
   * layers = [64, 16]
+* **target_weights**: for *mlp* and *mlp_reg* with [several targets](#several-targets): the weight of each target's loss in the sum that is trained on, in the order of `DATA.target` (default: all 1)
+  * target_weights = [1, 0.5]
 * **C_val**: regularization value for SVM
   * C_val = 1.0
 * **gamma**: gamma value for SVM (kernel coefficient)  

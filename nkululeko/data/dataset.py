@@ -14,6 +14,7 @@ from nkululeko.filter_data import DataFilter
 from nkululeko.plots import Plots
 from nkululeko.reporting.report_item import ReportItem
 from nkululeko.utils.dataframe import latest_source_csv_mtime, should_reuse_split
+from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
 
@@ -157,8 +158,40 @@ class Dataset(ContextAware):
                 except (KeyError, audformat.core.errors.BadKeyError):
                     # Column/scheme not defined in this database
                     pass
+        # with several targets, the others are loaded along with the first one
+        for target in get_multi_targets(self.context)[1:]:
+            col = self._check_original_target(target)
+            if col not in columns:
+                columns.append(col)
         self.util.debug(f"{self.name}: loading columns: {columns}")
         return columns
+
+    def _require_all_targets(self, df):
+        """With several targets, only keep samples that have a label for each.
+
+        The classic models and the shared network are trained on the same
+        samples for all targets, so a sample with a missing label can't be
+        used. Does nothing for a single target.
+        """
+        targets = get_multi_targets(self.context)
+        if not targets or df.shape[0] == 0:
+            return df
+        absent = [t for t in targets if t not in df.columns]
+        if absent:
+            self.util.error(
+                f"{self.name}: no column for the target(s) {absent}, found: "
+                f"{list(df.columns)}"
+            )
+        missing = df[targets].isna()
+        if not missing.any(axis=None):
+            return df
+        kept = df[~missing.any(axis=1)].copy()
+        self.util.warn(
+            f"{self.name}: dropped {df.shape[0] - kept.shape[0]} of "
+            f"{df.shape[0]} samples that don't have a label for every target "
+            f"(missing: {missing.sum().to_dict()})"
+        )
+        return kept
 
     def _report_load(self):
         speaker_num = 0
@@ -264,10 +297,21 @@ class Dataset(ContextAware):
     def prepare(self):
         # ensure segmented index
         self.df = self.util.make_segmented_index(self.df)
+        self.df = self._require_all_targets(self.df)
+        if self.df.empty and get_multi_targets(self.context):
+            self.util.error(f"{self.name}: no sample has a label for every target")
         self.util.copy_flags(self, self.df)
         # check the type of numeric targets
         if not self.util.exp_is_classification():
             self.df[self.target] = self.df[self.target].astype(float)
+            for target in get_multi_targets(self.context)[1:]:
+                try:
+                    self.df[target] = self.df[target].astype(float)
+                except ValueError as e:
+                    self.util.error(
+                        f"{self.name}: target '{target}' is not numeric, but all "
+                        f"targets of a regression experiment must be: {e}"
+                    )
         # add duration
         if "duration" not in self.df:
             start = self.df.index.get_level_values(1)
@@ -286,7 +330,12 @@ class Dataset(ContextAware):
         # changed) and silently includes A's unfiltered rows in it.
         all_dataset_names = ast.literal_eval(self.util.config["DATA"]["databases"])
         source_mtime = latest_source_csv_mtime(all_dataset_names, self.util)
-        if should_reuse_split(self.util, self.context.split3, source_mtime=source_mtime):
+        if should_reuse_split(
+            self.util,
+            self.context.split3,
+            source_mtime=source_mtime,
+            targets=get_multi_targets(self.context),
+        ):
             # A cached train/dev/test split is about to be reused verbatim
             # (see Datasplitter.fill_train_and_tests). Filtering self.df
             # here -- especially limit_samples/limit_speakers, which pick a
@@ -927,12 +976,13 @@ class Dataset(ContextAware):
                         self.name, self.df_test, self.target, f"{self.name}_distplot"
                     )
             return
-        self.df_train = self.map_labels(self.df_train)
-        self.df_test = self.map_labels(self.df_test)
+        # DATA.<name>.mapping can leave labels of any target unmapped (NaN)
+        self.df_train = self._require_all_targets(self.map_labels(self.df_train))
+        self.df_test = self._require_all_targets(self.map_labels(self.df_test))
         self.df_train = self._add_labels(self.df_train)
         self.df_test = self._add_labels(self.df_test)
         if self.split3:
-            self.df_dev = self.map_labels(self.df_dev)
+            self.df_dev = self._require_all_targets(self.map_labels(self.df_dev))
             self.df_dev = self._add_labels(self.df_dev)
         if self.util.config_val_data(self.name, "value_counts", False):
             if not self.got_gender or not self.got_speaker:

@@ -269,6 +269,20 @@ def cache_has_source_db(path):
     return head.empty or "source_db" in head.columns
 
 
+def cache_has_targets(path, targets):
+    """False if the cached CSV at `path` has rows, but not a label for each of
+    `targets` in every row: it was written by a run that did not use all of
+    them. An empty (header-only) cache is fine as is.
+    """
+    try:
+        df = pd.read_csv(path, usecols=lambda c: c in targets)
+        if pd.read_csv(path, nrows=1).empty:
+            return True
+    except (pd.errors.EmptyDataError, ValueError):
+        return True
+    return set(targets) <= set(df.columns) and not df.isna().any(axis=None)
+
+
 def latest_source_csv_mtime(dataset_names, util):
     """Latest modification time across every CSV-backed dataset's source
     file, or None if none are CSV-backed.
@@ -286,7 +300,7 @@ def latest_source_csv_mtime(dataset_names, util):
     return max(mtimes) if mtimes else None
 
 
-def should_reuse_split(util, split3, source_mtime=None):
+def should_reuse_split(util, split3, source_mtime=None, targets=()):
     """True if a previously cached train/dev/test split (see
     split_cache_paths) will be reused instead of computing a fresh one --
     i.e. DATA.no_reuse is not set, the cache files all already exist, and
@@ -310,6 +324,8 @@ def should_reuse_split(util, split3, source_mtime=None):
             after the split was last computed -- and must not be reused
             (GH #459): reusing it anyway silently hides the new column
             from everything downstream until `store/` is deleted by hand.
+        targets: all targets of a multi-target experiment. A cached split
+            that lacks labels for some of them is not reused.
     """
     if util.config_val_bool("DATA", "no_reuse", False):
         return False
@@ -318,6 +334,12 @@ def should_reuse_split(util, split3, source_mtime=None):
     if not all(
         os.path.isfile(p) and cache_has_source_db(p) for p in cache_paths.values()
     ):
+        return False
+    if targets and not all(cache_has_targets(p, targets) for p in cache_paths.values()):
+        util.warn(
+            f"the cached train/test split has no labels for some of {targets} "
+            "-- rebuilding it"
+        )
         return False
     if source_mtime is not None:
         cache_mtime = min(os.path.getmtime(p) for p in cache_paths.values())

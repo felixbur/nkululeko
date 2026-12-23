@@ -18,6 +18,7 @@ from nkululeko.utils.dataframe import (
     tag_source_db,
 )
 from nkululeko.utils.sequences import n_segments
+from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
 
@@ -66,24 +67,57 @@ class Datasplitter(ContextAware):
             if "class_label" not in df.columns:
                 df["class_label"] = df[self.target]
 
-    def _encode_labels_safe(self, df, split_name):
+    def _encode_labels_safe(self, df, split_name, target=None, encoder=None):
         """Encode labels in df using the fitted label encoder.
 
         Emits a helpful error if df contains labels unseen during training.
+        Another target than the first one can be given with its encoder.
         """
+        target = self.target if target is None else target
+        encoder = self.label_encoder if encoder is None else encoder
         try:
-            df[self.target] = self.label_encoder.transform(df[self.target])
+            df[target] = encoder.transform(df[target])
         except ValueError:
             # Drop NaNs: missing labels aren't real classes and would break
             # sorted() below when mixed with string class labels.
-            split_labels = set(df[self.target].dropna().unique())
-            train_labels = set(self.label_encoder.classes_)
+            split_labels = set(df[target].dropna().unique())
+            train_labels = set(encoder.classes_)
             unseen = sorted(split_labels - train_labels)
+            of_target = "" if target == self.target else f" for target '{target}'"
             self.util.error(
-                f"{split_name} set contains labels not seen in training: {unseen}. "
+                f"{split_name} set contains labels not seen in training"
+                f"{of_target}: {unseen}. "
                 f"Training labels are: {sorted(train_labels)}. "
                 "Consider using a combined split strategy or filtering unseen labels."
             )
+
+    def _encode_other_targets(self):
+        """With several targets, encode the labels of all but the first one,
+        which was encoded before. Each gets its own label encoder and a backup
+        of its original labels in ``class_label_<target>``."""
+        targets = get_multi_targets(self.context)
+        if not targets or self.df_train.empty:
+            return
+        encoders = {self.target: self.label_encoder}
+        held_out = {"Test": self.df_test}
+        if self.split3:
+            held_out["Dev"] = self.df_dev
+        for target in targets[1:]:
+            counts = self.df_train[target].value_counts().to_string()
+            self.util.debug(f"Categories train for {target}: {counts}")
+            if self.df_train[target].nunique() < 2:
+                self.util.error(
+                    f"the train split has only one class for target '{target}': "
+                    f"{list(self.df_train[target].unique())}"
+                )
+            encoder = encoders[target] = LabelEncoder()
+            self.df_train[f"class_label_{target}"] = self.df_train[target]
+            self.df_train[target] = encoder.fit_transform(self.df_train[target])
+            for split_name, df in held_out.items():
+                if not df.empty:
+                    df[f"class_label_{target}"] = df[target]
+                    self._encode_labels_safe(df, split_name, target, encoder)
+        self.context.label_encoders = encoders
 
     def _add_random_target(self, df):
         labels = self.context.labels
@@ -111,7 +145,10 @@ class Datasplitter(ContextAware):
         store = self.util.get_path("store")
         source_mtime = latest_source_csv_mtime(self.datasets.keys(), self.util)
         used_cache = should_reuse_split(
-            self.util, self.split3, source_mtime=source_mtime
+            self.util,
+            self.split3,
+            source_mtime=source_mtime,
+            targets=get_multi_targets(self.context),
         )
         cache_paths = split_cache_paths(store, self.split3)
 
@@ -303,6 +340,7 @@ class Datasplitter(ContextAware):
                 self.util.debug(f"Categories dev: {dev_cats}")
                 if not self.df_train.empty:
                     self._encode_labels_safe(self.df_dev, "Dev")
+            self._encode_other_targets()
         if self.got_speaker:
             speakers_train = (
                 0

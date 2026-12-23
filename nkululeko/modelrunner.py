@@ -18,6 +18,11 @@ from nkululeko.utils.naming import (
     OPTIMIZER_MODEL_TYPES,
     parse_dann_columns,
 )
+from nkululeko.utils.targets import (
+    MULTI_HEAD_MODEL_TYPES,
+    check_multi_target_config,
+    get_multi_targets,
+)
 from nkululeko.utils.util import Util
 
 # Fallback type-based heuristics used when a model instance is not yet available
@@ -391,7 +396,43 @@ class Modelrunner(ContextAware):
                 f"is ignored (supported: {', '.join(sorted(model_types))})"
             )
 
+    def _select_multi_target_model(self, model_type, targets):
+        """Like _select_model(), for an experiment with several targets."""
+        check_multi_target_config(self.util)
+        data = (self.df_train, self.df_test, self.feats_train, self.feats_test)
+        if model_type in MULTI_HEAD_MODEL_TYPES:
+            from nkululeko.models.model_mlp_multi_target import MLPMultiTargetModel
+
+            task = (
+                "classification" if self.util.exp_is_classification() else "regression"
+            )
+            validate_model_task_support(model_type, task)
+            self.model = MLPMultiTargetModel(*data)
+            return self.model
+        from nkululeko.models.model_multi_target import MultiTargetModel
+
+        if self.util.config_val("MODEL", "target_weights", False):
+            self.util.warn(
+                f"MODEL.target_weights is ignored: '{model_type}' trains one "
+                "independent model per target"
+            )
+        # a runner for each target does all that _select_model() does
+        models = {
+            target: Modelrunner(
+                *data,
+                self.run,
+                split_name=self.split_name,
+                context=self.context.for_target(target),
+            ).model
+            for target in targets
+        }
+        self.model = MultiTargetModel(models, *data)
+        return self.model
+
     def _select_model(self, model_type):
+        targets = get_multi_targets(self.context)
+        if targets:
+            return self._select_multi_target_model(model_type, targets)
         self._reject_with_feature_balancing(
             "MODEL.dann_columns",
             model_type,

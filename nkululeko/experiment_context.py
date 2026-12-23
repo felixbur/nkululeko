@@ -5,10 +5,11 @@ The context is passed through Nkululeko's orchestration objects.  The
 has not yet migrated to this API.
 """
 
+import copy
 import types
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 
 
@@ -25,6 +26,40 @@ class ExperimentContext:
     target: object = None
     split3: bool = False
     got_speaker: bool = False
+    # Experiments with several targets (see nkululeko.utils.targets): all
+    # target names, `target` being the first, and one label encoder for each.
+    targets: object = None
+    label_encoders: object = None
+    # Set in the contexts made by for_target(): the target they stand for.
+    task: object = None
+
+    def for_target(self, target):
+        """Return a context in which *target* is the only target.
+
+        With it, components that handle one target (e.g. Reporter) can be used
+        for each target of a multi-target experiment. The config is a copy, so
+        changes to it stay within the returned context.
+        """
+        config = copy.deepcopy(self.config)
+        config["DATA"]["target"] = target
+        encoder = (self.label_encoders or {}).get(target)
+        labels = self.labels
+        if encoder is not None:
+            # DATA.labels names the classes of the first target only; keep it
+            # there, because its order defines the positive class
+            if target != self.target:
+                config["DATA"].pop("labels", None)
+            if "labels" not in config["DATA"]:
+                labels = list(encoder.classes_)
+        return replace(
+            self,
+            config=config,
+            target=target,
+            targets=[target],
+            label_encoder=encoder,
+            labels=labels,
+            task=target,
+        )
 
 
 _default_context = ExperimentContext()
