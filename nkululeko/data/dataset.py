@@ -369,8 +369,10 @@ class Dataset(ContextAware):
         ):
             # we might need to append the database name to all speakers in case other databases have the same speaker names
             no_speaker = self.df.speaker.isna()
-            self.df.speaker = self.df.speaker.astype(str)
-            self.df.speaker = self.df.speaker.apply(lambda x: self.name + x)
+            # (not with astype(str), which keeps missing values since pandas 3)
+            self.df.speaker = self.df.speaker.astype(object).map(
+                lambda x: f"{self.name}{x}"
+            )
             if COL_SPEAKER in get_multi_targets(self.context):
                 # a missing speaker is not a class to be learned
                 self.df.loc[no_speaker, COL_SPEAKER] = np.nan

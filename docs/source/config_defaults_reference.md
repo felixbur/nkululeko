@@ -8,8 +8,8 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 
 * `'DATA'.'no_reuse'`: `'False'` (nkululeko/augment.py:43), `'False'` (nkululeko/experiment.py:198), `False` (nkululeko/explore.py:73), `False` (nkululeko/utils/dataframe.py:379)
 * `'DATA'.'target'`: `'emotion'` (nkululeko/augment.py:89), `'emotion'` (nkululeko/augmenting/resampler.py:100), `'emotion'` (nkululeko/bundle.py:63), `'emotion'` (nkululeko/bundle.py:236), `None` (nkululeko/data/dataset.py:36), `None` (nkululeko/data/dataset_csv.py:103), `None` (nkululeko/experiment.py:158), `'emotion'` (nkululeko/experiment.py:690), `'emotion'` (nkululeko/experiment.py:700), `'emotion'` (nkululeko/experiment.py:710), `'emotion'` (nkululeko/export.py:109), `'emotion'` (nkululeko/feat_extract/feats_analyser.py:26), `'emotion'` (nkululeko/models/model.py:230), `'emotion'` (nkululeko/plots.py:31), `'class_label'` (nkululeko/plots.py:993), `'emotion'` (nkululeko/testing_predictor.py:71), `None` (nkululeko/utils/util.py:669)
-* `'DATA'.'tests'`: `'False'` (nkululeko/data/dataset.py:969), `False` (nkululeko/nkululeko.py:46), `False` (nkululeko/testing_predictor.py:59)
-* `'DATA'.'type'`: `False` (nkululeko/data/dataset.py:1074), `'dummy'` (nkululeko/data/datasplitter.py:338), `False` (nkululeko/utils/targets.py:208)
+* `'DATA'.'tests'`: `'False'` (nkululeko/data/dataset.py:971), `False` (nkululeko/nkululeko.py:46), `False` (nkululeko/testing_predictor.py:59)
+* `'DATA'.'type'`: `False` (nkululeko/data/dataset.py:1076), `'dummy'` (nkululeko/data/datasplitter.py:338), `False` (nkululeko/utils/targets.py:208)
 * `'EXP'.'epochs'`: `1` (nkululeko/modelrunner.py:199), `1` (nkululeko/models/model_tuned.py:66), `'50'` (nkululeko/optimizers/scheduler_factory.py:84)
 * `'EXP'.'language'`: `'en'` (nkululeko/autopredict/ap_text.py:31), `False` (nkululeko/bundle.py:115)
 * `'EXP'.'sample_selection'`: `'all'` (nkululeko/data/datasplitter.py:48), `'train'` (nkululeko/experiment.py:545), `'all'` (nkululeko/experiment.py:566), `'all'` (nkululeko/feat_extract/feats_analyser.py:419), `'all'` (nkululeko/plots.py:732), `'all'` (nkululeko/predict.py:587), `'all'` (nkululeko/resample.py:126), `'all'` (nkululeko/segment.py:242)
@@ -53,14 +53,14 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'AUGMENT' | 'top_db' | `'12'` | nkululeko/augmenting/randomsplicer.py:45 |
 | 'AUGMENT' | 'transformations' | `'["room", "music", "noise", "babble", "crop", "cough"]'` | nkululeko/augmenting/augmenter_auglib.py:31 |
 | 'AUGMENT' | <key> | `str(field.default)` | nkululeko/augmenting/rawboost.py:119 |
-| 'DATA' | 'balance' | `False` | nkululeko/data/dataset.py:669 |
-| 'DATA' | 'bins' | `False` | nkululeko/data/dataset.py:659 |
+| 'DATA' | 'balance' | `False` | nkululeko/data/dataset.py:671 |
+| 'DATA' | 'bins' | `False` | nkululeko/data/dataset.py:661 |
 | 'DATA' | 'check_size' | `False` | nkululeko/file_checker.py:37 |
 | 'DATA' | 'check_vad' | `False` | nkululeko/file_checker.py:11, nkululeko/file_checker.py:67 |
 | 'DATA' | 'filter' | `False` | nkululeko/filter_data.py:148 |
 | 'DATA' | 'label_data' | `False` | nkululeko/experiment.py:813, nkululeko/testing_predictor.py:31 |
 | 'DATA' | 'label_result' | `False` | nkululeko/experiment.py:814 |
-| 'DATA' | 'labels' | `False` | nkululeko/data/dataset.py:1054, nkululeko/experiment.py:169 |
+| 'DATA' | 'labels' | `False` | nkululeko/data/dataset.py:1056, nkululeko/experiment.py:169 |
 | 'DATA' | 'limit_samples' | `False` | nkululeko/filter_data.py:26 |
 | 'DATA' | 'limit_samples_per_speaker' | `False` | nkululeko/filter_data.py:49 |
 | 'DATA' | 'max_duration_of_sample' | `False` | nkululeko/filter_data.py:89 |
@@ -68,13 +68,13 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'DATA' | 'no_reuse' | `'False'` / `False` | nkululeko/augment.py:43, nkululeko/experiment.py:198, nkululeko/explore.py:73, +1 more |
 | 'DATA' | 'root_folders' | `False` | nkululeko/utils/util.py:73 |
 | 'DATA' | 'sample_selection' | `'all'` | nkululeko/experiment.py:396 |
-| 'DATA' | 'size_diff_weight' | `'1'` | nkululeko/data/dataset.py:688 |
+| 'DATA' | 'size_diff_weight' | `'1'` | nkululeko/data/dataset.py:690 |
 | 'DATA' | 'target' | `'class_label'` / `'emotion'` / `None` | nkululeko/augment.py:89, nkululeko/augmenting/resampler.py:100, nkululeko/bundle.py:63, +14 more |
 | 'DATA' | 'target_divide_by' | `False` | nkululeko/data/datasplitter.py:414 |
-| 'DATA' | 'tests' | `'False'` / `False` | nkululeko/data/dataset.py:969, nkululeko/nkululeko.py:46, nkululeko/testing_predictor.py:59 |
+| 'DATA' | 'tests' | `'False'` / `False` | nkululeko/data/dataset.py:971, nkululeko/nkululeko.py:46, nkululeko/testing_predictor.py:59 |
 | 'DATA' | 'trains' | `False` | nkululeko/utils/naming.py:181 |
-| 'DATA' | 'type' | `'dummy'` / `False` | nkululeko/data/dataset.py:1074, nkululeko/data/datasplitter.py:338, nkululeko/utils/targets.py:208 |
-| 'DATA' | <f'{stratif_var}_bins'> | `False` | nkululeko/data/dataset.py:681 |
+| 'DATA' | 'type' | `'dummy'` / `False` | nkululeko/data/dataset.py:1076, nkululeko/data/datasplitter.py:338, nkululeko/utils/targets.py:208 |
+| 'DATA' | <f'{stratif_var}_bins'> | `False` | nkululeko/data/dataset.py:683 |
 | 'EXP' | 'balancing' | `False` | nkululeko/modelrunner.py:347 |
 | 'EXP' | 'epochs' | `'50'` / `1` | nkululeko/modelrunner.py:199, nkululeko/models/model_tuned.py:66, nkululeko/optimizers/scheduler_factory.py:84 |
 | 'EXP' | 'export_onnx' | `'False'` | nkululeko/nkululeko.py:131 |
@@ -304,31 +304,31 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | DATA.<name> | <key> | `False` | nkululeko/utils/targets.py:220 |
 | DATA.<self.name> | '' | `''` | nkululeko/data/dataset.py:73, nkululeko/data/dataset_csv.py:39 |
 | DATA.<self.name> | 'absolute_path' | `'True'` | nkululeko/data/dataset_csv.py:68 |
-| DATA.<self.name> | 'as_test' | `'False'` | nkululeko/data/dataset.py:495, nkululeko/data/dataset.py:632 |
-| DATA.<self.name> | 'as_train' | `'False'` | nkululeko/data/dataset.py:498, nkululeko/data/dataset.py:636 |
+| DATA.<self.name> | 'as_test' | `'False'` | nkululeko/data/dataset.py:497, nkululeko/data/dataset.py:634 |
+| DATA.<self.name> | 'as_train' | `'False'` | nkululeko/data/dataset.py:500, nkululeko/data/dataset.py:638 |
 | DATA.<self.name> | 'audio_path' | `'./'` | nkululeko/data/dataset_csv.py:44 |
 | DATA.<self.name> | 'colnames' | `False` | nkululeko/data/dataset.py:82, nkululeko/data/dataset.py:92, nkululeko/data/dataset_csv.py:63 |
 | DATA.<self.name> | 'columns' | `False` | nkululeko/data/dataset.py:146 |
-| DATA.<self.name> | 'dev' | `False` | nkululeko/data/dataset.py:772 |
-| DATA.<self.name> | 'dev_size' | `20` | nkululeko/data/dataset.py:823, nkululeko/data/dataset.py:861 |
-| DATA.<self.name> | 'dev_tables' | `False` | nkululeko/data/dataset.py:66, nkululeko/data/dataset.py:575 |
+| DATA.<self.name> | 'dev' | `False` | nkululeko/data/dataset.py:774 |
+| DATA.<self.name> | 'dev_size' | `20` | nkululeko/data/dataset.py:825, nkululeko/data/dataset.py:863 |
+| DATA.<self.name> | 'dev_tables' | `False` | nkululeko/data/dataset.py:66, nkululeko/data/dataset.py:577 |
 | DATA.<self.name> | 'files_tables' | `False` | nkululeko/data/dataset.py:54 |
 | DATA.<self.name> | 'label' | `self.target` | nkululeko/data/dataset.py:241, nkululeko/data/dataset.py:278 |
 | DATA.<self.name> | 'limit' | `0` | nkululeko/data/dataset.py:38 |
-| DATA.<self.name> | 'mapping' | `False` | nkululeko/data/dataset.py:1031 |
+| DATA.<self.name> | 'mapping' | `False` | nkululeko/data/dataset.py:1033 |
 | DATA.<self.name> | 'rename_speakers' | `False` | nkululeko/data/dataset.py:367 |
 | DATA.<self.name> | 'required' | `False` | nkululeko/data/dataset.py:354 |
-| DATA.<self.name> | 'reverse' | `'False'` | nkululeko/data/dataset.py:386 |
-| DATA.<self.name> | 'reverse.max' | `'False'` | nkululeko/data/dataset.py:388 |
-| DATA.<self.name> | 'scale' | `False` | nkululeko/data/dataset.py:397 |
-| DATA.<self.name> | 'split_column' | `False` | nkululeko/data/dataset.py:876 |
-| DATA.<self.name> | 'split_strategy' | `'speaker_split'` | nkululeko/data/dataset.py:409, nkululeko/data/dataset.py:523 |
+| DATA.<self.name> | 'reverse' | `'False'` | nkululeko/data/dataset.py:388 |
+| DATA.<self.name> | 'reverse.max' | `'False'` | nkululeko/data/dataset.py:390 |
+| DATA.<self.name> | 'scale' | `False` | nkululeko/data/dataset.py:399 |
+| DATA.<self.name> | 'split_column' | `False` | nkululeko/data/dataset.py:878 |
+| DATA.<self.name> | 'split_strategy' | `'speaker_split'` | nkululeko/data/dataset.py:411, nkululeko/data/dataset.py:525 |
 | DATA.<self.name> | 'target_tables' | `False` | nkululeko/data/dataset.py:50 |
-| DATA.<self.name> | 'test' | `False` | nkululeko/data/dataset.py:751, nkululeko/data/dataset.py:766 |
-| DATA.<self.name> | 'test_size' | `20` | nkululeko/data/dataset.py:654, nkululeko/data/dataset.py:811, nkululeko/data/dataset.py:822, +2 more |
-| DATA.<self.name> | 'test_tables' | `False` | nkululeko/data/dataset.py:58, nkululeko/data/dataset.py:431, nkululeko/data/dataset.py:561 |
-| DATA.<self.name> | 'train' | `False` | nkululeko/data/dataset.py:757, nkululeko/data/dataset.py:778 |
-| DATA.<self.name> | 'train_tables' | `False` | nkululeko/data/dataset.py:62, nkululeko/data/dataset.py:445, nkululeko/data/dataset.py:568 |
-| DATA.<self.name> | 'value_counts' | `False` | nkululeko/data/dataset.py:974, nkululeko/data/dataset.py:991 |
-| DATA.<self.name> | <f'{split_name}_vals'> | `False` | nkululeko/data/dataset.py:894 |
-| DATA.<self.name> | <f'{split_name}_values'> | `False` | nkululeko/data/dataset.py:896 |
+| DATA.<self.name> | 'test' | `False` | nkululeko/data/dataset.py:753, nkululeko/data/dataset.py:768 |
+| DATA.<self.name> | 'test_size' | `20` | nkululeko/data/dataset.py:656, nkululeko/data/dataset.py:813, nkululeko/data/dataset.py:824, +2 more |
+| DATA.<self.name> | 'test_tables' | `False` | nkululeko/data/dataset.py:58, nkululeko/data/dataset.py:433, nkululeko/data/dataset.py:563 |
+| DATA.<self.name> | 'train' | `False` | nkululeko/data/dataset.py:759, nkululeko/data/dataset.py:780 |
+| DATA.<self.name> | 'train_tables' | `False` | nkululeko/data/dataset.py:62, nkululeko/data/dataset.py:447, nkululeko/data/dataset.py:570 |
+| DATA.<self.name> | 'value_counts' | `False` | nkululeko/data/dataset.py:976, nkululeko/data/dataset.py:993 |
+| DATA.<self.name> | <f'{split_name}_vals'> | `False` | nkululeko/data/dataset.py:896 |
+| DATA.<self.name> | <f'{split_name}_values'> | `False` | nkululeko/data/dataset.py:898 |
