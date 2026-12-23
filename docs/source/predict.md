@@ -95,7 +95,9 @@ This loads the experiment specified in `config.ini` (which must have been
 trained with `MODEL.save = True`) and runs its best model on each file in the
 list. For classification, the output contains one column per class label with
 the probability/score and a `predicted` column with the top-1 label. For
-regression, a single `predicted` column is written.
+regression, a single `predicted` column is written. If the experiment has
+several targets, each of them has these columns with its name in front, e.g.
+`emotion_anger`, `emotion_predicted` and `gender_predicted`.
 
 If `FEATS.scale` is set, the features are scaled with the scaler that was
 fitted on the training data. This is not possible for `scale = speaker` and

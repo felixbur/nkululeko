@@ -197,6 +197,7 @@ Database loading, label mapping, and train/test split configuration.
     * target = ['emotion', 'gender']
 * **labels**: for classification experiments: the names of the categories (is also used for regression when binning the values)
   * labels = ['anger', 'boredom', 'disgust', 'fear', 'happiness', 'neutral', 'sadness']
+  * With [several targets](#several-targets), a dictionary has the labels of each: labels = {'emotion': ['anger', 'happiness'], 'gender': ['female', 'male']}
   * For binary classification, the order matters: the first label is treated as the negative class and the second as the positive class for sensitivity/specificity and EER reporting (see [MODEL.measure](#model)), regardless of alphabetical/encoder order.
     * labels = ["neutral", "anger"]  # "neutral" = negative, "anger" = positive
 * **bins**: array of integers to be used for binning continuous data
@@ -234,7 +235,7 @@ Database loading, label mapping, and train/test split configuration.
 
 #### Several targets
 
-With a list as *target* (`targets` works as well), one experiment learns several targets. Runnable example: [examples/exp_emodb_mlp_multi_target.ini](https://github.com/felixbur/nkululeko/blob/main/examples/exp_emodb_mlp_multi_target.ini)
+With a list as *target* (`targets` works as well), one experiment learns several targets. The first one is the main target; the others are there to help the model learn it. Runnable example: [examples/exp_emodb_mlp_multi_target.ini](https://github.com/felixbur/nkululeko/blob/main/examples/exp_emodb_mlp_multi_target.ini)
 
 ```ini
 [DATA]
@@ -243,14 +244,19 @@ target = ['emotion', 'gender']
 
 * What is trained depends on `MODEL.type`:
   * **mlp**, **mlp_reg**: one network (multitask learning). The hidden layers are shared, and each target has its own output layer and loss. The training loss is the sum of these losses, see [MODEL.target_weights](#model).
-  * **svm**, **svr**, **xgb**, **xgr**, **bayes**, **gmm**, **knn**, **knn_reg**, **lin_reg**, **tree**, **tree_reg**: one independent model per target. The results are the same as those of separate runs on the same data.
+  * **svm**, **svr**, **xgb**, **xgr**, **bayes**, **gmm**, **knn**, **knn_reg**, **lin_reg**, **tree**, **tree_reg**: one independent model per target. The results are the same as those of separate runs on the same data, so the other targets can't improve the main one.
   * Other model types are not supported.
 * All targets are of the same kind, set by `EXP.type`: either all are categories, or (`type = regression`) all are numbers.
-* Only samples that have a label for every target are used. A warning states how many were dropped.
-* Each target gets its own confusion matrix and result files, with the target name added to the file name. The overall result, which also selects the best epoch and run, is the mean of the targets' scores. For regression with targets on different scales, use `measure = ccc` (or *pcc*): a mean of *mse* or *mae* values is dominated by the target with the largest numbers.
-* The first target is the main one: *labels* and *db_name.label* apply to it. All classes in the training data are used for the others; use *db_name.mapping* with one dictionary per column to change them.
+* The overall result, which also selects the best epoch and run, is the score of the first target, so it can be compared with that of a run with only this target. Each target gets its own confusion matrix and result files, with the target name added to the file name.
+* Samples without a label for the first target are dropped. If only the label of another target is missing, the sample is still used for the remaining targets. The same goes for labels that don't occur in the training data: *speaker* can be a target with speaker-disjoint splits, it is then trained on but not evaluated.
+* *labels* selects the categories of the first target, as usual. A dictionary selects them for several targets (all are used for a target that is not in it):
+  * labels = {'emotion': ['anger', 'happiness'], 'speaker': ['3', '8', '10']}
+  * For the first target, samples with other labels are dropped. For another target, they are kept, but not used to train that target. To drop samples by the value of any column, use *db_name.filter*.
+* *db_name.mapping* with one dictionary per column changes the labels of any target; *db_name.label* applies to the first one.
+* Whether another target helps depends on the data, so compare with a run that has only the first one. Weights below 1 for the others ([MODEL.target_weights](#model)) are a good start.
 * Not supported together with several targets yet (you get an error): *tests*, *label_data*, *target_divide_by*, *type = continuous*, *db_name.scale* and *db_name.reverse*, `EXP.save_test`, `EXP.export_onnx`, `EXP.balancing`, `MODEL.logo`, `MODEL.k_fold_cross`, `PLOT.combine_per_speaker`, `PLOT.anim_progression`, and `FEATS.balancing` for *mlp*.
-* Of the other modules, *explore*, *augment*, *segment*, *resample* and *export* go on with the first target (with a warning); the rest, like *predict*, *test*, *optim* or *bundle*, stop with an error.
+* *predict* (with `--type model`) and *infer* write the columns of each target with its name in front, e.g. *emotion_anger*, *emotion_predicted* and *gender_predicted*. *bundle* puts the models of all targets in one bundle; with several targets this includes *mlp* and *mlp_reg*.
+* Of the other modules, *explore*, *augment*, *segment*, *resample* and *export* go on with the first target (with a warning); the rest, like *test*, *flags* or *optim*, stop with an error.
 
 ### AUGMENT
 

@@ -166,32 +166,34 @@ class Dataset(ContextAware):
         self.util.debug(f"{self.name}: loading columns: {columns}")
         return columns
 
-    def _require_all_targets(self, df):
-        """With several targets, only keep samples that have a label for each.
+    def _prepare_targets(self, df):
+        """With several targets, drop the samples without a label for the
+        first one and make sure there is a column for each of the others.
 
-        The classic models and the shared network are trained on the same
-        samples for all targets, so a sample with a missing label can't be
-        used. Does nothing for a single target.
+        The others are only there to help with the first one, so they may lack
+        labels: for some samples, or for a whole database. Does nothing for a
+        single target.
         """
         targets = get_multi_targets(self.context)
         if not targets or df.shape[0] == 0:
             return df
-        absent = [t for t in targets if t not in df.columns]
-        if absent:
+        if self.target not in df.columns:
             self.util.error(
-                f"{self.name}: no column for the target(s) {absent}, found: "
+                f"{self.name}: no column for the target '{self.target}', found: "
                 f"{list(df.columns)}"
             )
-        missing = df[targets].isna()
-        if not missing.any(axis=None):
-            return df
-        kept = df[~missing.any(axis=1)].copy()
-        self.util.warn(
-            f"{self.name}: dropped {df.shape[0] - kept.shape[0]} of "
-            f"{df.shape[0]} samples that don't have a label for every target "
-            f"(missing: {missing.sum().to_dict()})"
-        )
-        return kept
+        labeled = df[self.target].notna()
+        if not labeled.all():
+            self.util.warn(
+                f"{self.name}: dropped {(~labeled).sum()} of {df.shape[0]} samples "
+                f"without a label for '{self.target}'"
+            )
+        df = df[labeled].copy()
+        for target in targets[1:]:
+            if target not in df.columns:
+                self.util.warn(f"{self.name}: no labels for target '{target}'")
+                df[target] = np.nan
+        return df
 
     def _report_load(self):
         speaker_num = 0
@@ -297,9 +299,7 @@ class Dataset(ContextAware):
     def prepare(self):
         # ensure segmented index
         self.df = self.util.make_segmented_index(self.df)
-        self.df = self._require_all_targets(self.df)
-        if self.df.empty and get_multi_targets(self.context):
-            self.util.error(f"{self.name}: no sample has a label for every target")
+        self.df = self._prepare_targets(self.df)
         self.util.copy_flags(self, self.df)
         # check the type of numeric targets
         if not self.util.exp_is_classification():
@@ -976,13 +976,12 @@ class Dataset(ContextAware):
                         self.name, self.df_test, self.target, f"{self.name}_distplot"
                     )
             return
-        # DATA.<name>.mapping can leave labels of any target unmapped (NaN)
-        self.df_train = self._require_all_targets(self.map_labels(self.df_train))
-        self.df_test = self._require_all_targets(self.map_labels(self.df_test))
+        self.df_train = self.map_labels(self.df_train)
+        self.df_test = self.map_labels(self.df_test)
         self.df_train = self._add_labels(self.df_train)
         self.df_test = self._add_labels(self.df_test)
         if self.split3:
-            self.df_dev = self._require_all_targets(self.map_labels(self.df_dev))
+            self.df_dev = self.map_labels(self.df_dev)
             self.df_dev = self._add_labels(self.df_dev)
         if self.util.config_val_data(self.name, "value_counts", False):
             if not self.got_gender or not self.got_speaker:
@@ -1030,13 +1029,18 @@ class Dataset(ContextAware):
             if self.util.is_dict_with_string_values(mapping):
                 df = self.util.map_labels(df, target, mapping)
                 # remove any exiting nan values after mapping
-                df = df.dropna()
+                if get_multi_targets(self.context):
+                    df = df.dropna(subset=[target])
+                else:
+                    df = df.dropna()
                 self.util.debug(f"{self.name}: mapped {mapping}")
             else:
                 # mappings should be a dictionary of dictionaries (with mappings)
                 for key in mapping.keys():
                     mapping_tar = mapping[key]
                     df = self.util.map_labels(df, key, mapping_tar)
+                    if key == target and get_multi_targets(self.context):
+                        df = df.dropna(subset=[target])
                     self.util.debug(
                         f"{self.name}: for column {key} mapped {mapping_tar}"
                     )

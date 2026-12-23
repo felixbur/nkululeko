@@ -270,9 +270,9 @@ def cache_has_source_db(path):
 
 
 def cache_has_targets(path, targets):
-    """False if the cached CSV at `path` has rows, but not a label for each of
-    `targets` in every row: it was written by a run that did not use all of
-    them. An empty (header-only) cache is fine as is.
+    """False if the cached CSV at `path` has rows, but lacks a column for one
+    of `targets` or labels for the first one: it was written by a run that did
+    not use all of them. An empty (header-only) cache is fine as is.
     """
     try:
         df = pd.read_csv(path, usecols=lambda c: c in targets)
@@ -280,7 +280,7 @@ def cache_has_targets(path, targets):
             return True
     except (pd.errors.EmptyDataError, ValueError):
         return True
-    return set(targets) <= set(df.columns) and not df.isna().any(axis=None)
+    return set(targets) <= set(df.columns) and not df[targets[0]].isna().any()
 
 
 def latest_source_csv_mtime(dataset_names, util):

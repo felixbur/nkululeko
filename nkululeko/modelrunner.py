@@ -409,23 +409,33 @@ class Modelrunner(ContextAware):
             validate_model_task_support(model_type, task)
             self.model = MLPMultiTargetModel(*data)
             return self.model
-        from nkululeko.models.model_multi_target import MultiTargetModel
+        from nkululeko.models.model_multi_target import (
+            MultiTargetModel,
+            data_for_target,
+        )
 
         if self.util.config_val("MODEL", "target_weights", False):
             self.util.warn(
                 f"MODEL.target_weights is ignored: '{model_type}' trains one "
                 "independent model per target"
             )
-        # a runner for each target does all that _select_model() does
-        models = {
-            target: Modelrunner(
-                *data,
+        models = {}
+        for target in targets:
+            kind = (target, target == self.target, self.util.exp_is_classification())
+            df_train, feats_train = data_for_target(
+                *kind, self.df_train, self.feats_train
+            )
+            df_test, feats_test = data_for_target(*kind, self.df_test, self.feats_test)
+            # a runner for each target does all that _select_model() does
+            models[target] = Modelrunner(
+                df_train,
+                df_test,
+                feats_train,
+                feats_test,
                 self.run,
                 split_name=self.split_name,
                 context=self.context.for_target(target),
             ).model
-            for target in targets
-        }
         self.model = MultiTargetModel(models, *data)
         return self.model
 

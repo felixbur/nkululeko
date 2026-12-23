@@ -6,6 +6,11 @@ that way, normalize_targets() rewrites a list to its first entry (the "primary"
 target) and stores the whole list as ``[DATA] targets`` and in
 ``ExperimentContext.targets``. Code that knows about several targets asks
 get_multi_targets(); everything else goes on with the primary target.
+
+The other targets are there to help the model learn the primary one. They
+never cost it any samples: where one has no usable label, only that target is
+left out for the sample. Their numeric labels (NaN = no label) are in columns
+of their own, see label_column(), so the original columns stay as they are.
 """
 
 import ast
@@ -30,9 +35,9 @@ PER_TARGET_MODEL_TYPES = frozenset(
 )
 MULTI_TARGET_MODEL_TYPES = MULTI_HEAD_MODEL_TYPES | PER_TARGET_MODEL_TYPES
 
-# Modules (see Experiment.set_module) that train on all targets; None is an
+# Modules (see Experiment.set_module) that handle all targets; None is an
 # Experiment used directly from Python.
-MULTI_TARGET_MODULES = frozenset({None, "nkululeko"})
+MULTI_TARGET_MODULES = frozenset({None, "nkululeko", "predict", "bundle"})
 # Modules that only look at or transform the data: they go on with the primary
 # target. All others would need a decision per target, so they are rejected.
 PRIMARY_TARGET_MODULES = frozenset(
@@ -96,8 +101,46 @@ def configured_targets(config):
     return [] if raw is None else parse_targets(raw)
 
 
+def _normalize_labels(data, targets):
+    """If DATA.labels is a dict with a list for each target, leave the list of
+    the primary target there and move the others to DATA.other_labels."""
+    raw = data.get("labels")
+    if not isinstance(raw, str) or not raw.strip().startswith("{"):
+        return
+    try:
+        labels = ast.literal_eval(raw.strip())
+    except (ValueError, SyntaxError) as e:
+        raise ValueError(f"cannot parse DATA.labels = {raw}") from e
+    unknown = [t for t in labels if t not in targets]
+    if unknown or not all(isinstance(v, list) and v for v in labels.values()):
+        raise ValueError(
+            f"DATA.labels must have a list of labels for some of the targets "
+            f"{targets}, got: {raw}"
+        )
+    if targets[0] in labels:
+        data["labels"] = str(labels.pop(targets[0]))
+    else:
+        data.pop("labels")
+    if labels:
+        data["other_labels"] = str(labels)
+
+
+def get_other_labels(config, target):
+    """The labels of a target other than the primary one that are to be used,
+    or None for all."""
+    raw = config["DATA"].get("other_labels")
+    return ast.literal_eval(raw).get(target) if raw else None
+
+
+def label_column(target):
+    """The column with the numeric labels of a target other than the primary
+    one (whose numeric labels are in the column with its own name)."""
+    return f"encoded_{target}"
+
+
 def normalize_targets(config):
-    """Rewrite `config` so that DATA.target is one column name again.
+    """Rewrite `config` so that DATA.target is one column name again, and
+    DATA.labels a list of its labels.
 
     Returns the list of all targets. DATA.targets is only kept if there is
     more than one, so a config with a single target ends up as it always was.
@@ -118,6 +161,7 @@ def normalize_targets(config):
         config["DATA"]["targets"] = str(targets)
     else:
         config["DATA"].pop("targets", None)
+    _normalize_labels(config["DATA"], targets)
     return targets
 
 
@@ -161,6 +205,8 @@ def check_multi_target_config(util):
             for key in _SINGLE_TARGET_DATASET_OPTIONS
             if _is_set(util.config_val_data(name, key, False))
         ]
+    if "other_labels" in util.config["DATA"] and not util.exp_is_classification():
+        found.append("DATA.labels per target (in a regression experiment)")
     if found:
         util.error(f"not supported with several targets yet: {', '.join(found)}")
 

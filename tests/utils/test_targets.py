@@ -10,6 +10,7 @@ from nkululeko.utils.targets import (
     check_multi_target_config,
     configured_targets,
     get_multi_targets,
+    get_other_labels,
     get_target_weights,
     normalize_targets,
     parse_targets,
@@ -99,6 +100,49 @@ class TestNormalizeTargets:
         config = _config(DATA={"target": "gender", "targets": "['emotion', 'age']"})
         with pytest.raises(ValueError, match="contradict"):
             normalize_targets(config)
+
+
+class TestLabelsPerTarget:
+    TARGETS = {"target": "['emotion', 'speaker']"}
+
+    def _labels(self, labels, target=None):
+        config = _config(DATA={**self.TARGETS, "labels": labels})
+        if target:
+            config["DATA"]["target"] = target
+        normalize_targets(config)
+        normalize_targets(config)  # changes nothing
+        return config
+
+    def test_dict(self):
+        config = self._labels("{'emotion': ['sad', 'happy'], 'speaker': ['s1', 's2']}")
+        assert config["DATA"]["labels"] == "['sad', 'happy']"
+        assert get_other_labels(config, "speaker") == ["s1", "s2"]
+
+    def test_dict_without_the_first_target(self):
+        config = self._labels("{'speaker': ['s1', 's2']}")
+        assert "labels" not in config["DATA"]
+        assert get_other_labels(config, "speaker") == ["s1", "s2"]
+
+    def test_list_is_unchanged(self):
+        config = self._labels("['sad', 'happy']")
+        assert config["DATA"]["labels"] == "['sad', 'happy']"
+        assert get_other_labels(config, "speaker") is None
+
+    def test_dict_for_a_single_target(self):
+        config = self._labels("{'emotion': ['sad', 'happy']}", target="emotion")
+        assert config["DATA"]["labels"] == "['sad', 'happy']"
+
+    @pytest.mark.parametrize(
+        "labels", ["{'speakr': ['s1']}", "{'speaker': 's1'}", "{'speaker': []}", "{'a'"]
+    )
+    def test_invalid(self, labels):
+        with pytest.raises(ValueError, match="DATA.labels"):
+            self._labels(labels)
+
+    def test_not_for_regression(self):
+        data = {**self.TARGETS, "labels": "{'speaker': ['s1', 's2']}"}
+        with pytest.raises(NkululukoError, match="DATA.labels per target"):
+            check_multi_target_config(_util(DATA=data, EXP={"type": "regression"}))
 
 
 class TestGetMultiTargets:

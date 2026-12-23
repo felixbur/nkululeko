@@ -29,6 +29,7 @@ import pandas as pd
 from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.constants import AUDIO_EXTS, VERSION
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.targets import normalize_targets
 from nkululeko.utils.util import Util
 
 
@@ -178,7 +179,8 @@ def _setup_context(bundle):
     if "databases" not in config["DATA"]:
         config["DATA"]["databases"] = "['adhoc']"
 
-    context = ExperimentContext(config=config, module="infer")
+    targets = normalize_targets(config)
+    context = ExperimentContext(config=config, module="infer", targets=targets)
     context.label_encoder = bundle["label_encoder"]
     labels = bundle["manifest"].get("labels", None)
     if labels is not None:
@@ -255,7 +257,26 @@ def _predict_from_bundle(feats, bundle, util):
     # Replace NaNs
     feats = feats.fillna(0)
 
-    # Predict
+    targets = manifest.get("targets")
+    if not targets:
+        return _predict_target(feats, model_clf, label_encoder, is_classification)
+    if set(model_clf) != set(targets):
+        _fail(
+            f"bundle integrity error: the manifest has the targets {targets}, "
+            f"but the model is for {list(model_clf)}"
+        )
+    results = [
+        _predict_target(
+            feats, model_clf[t], (label_encoder or {}).get(t), is_classification
+        ).add_prefix(f"{t}_")
+        for t in targets
+    ]
+    return pd.concat(results, axis=1)
+
+
+def _predict_target(feats, model_clf, label_encoder, is_classification):
+    """Predict one target: a DataFrame with a probability per class (if the
+    model has them) and "predicted"."""
     results = pd.DataFrame(index=feats.index)
 
     if is_classification and hasattr(model_clf, "predict_proba"):

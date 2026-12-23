@@ -884,6 +884,15 @@ class Experiment:
         self.__dict__.update(tmp_dict)
         self.context = context
         self.context.labels = self.labels
+        self._restore_targets()
+
+    def _restore_targets(self):
+        """Give the context what models for several targets need, after the
+        experiment was loaded from disk."""
+        if get_multi_targets(self.context):
+            self.context.target = self.target
+            self.context.label_encoder = getattr(self, "label_encoder", None)
+            self.context.label_encoders = getattr(self, "label_encoders", None)
 
     def save(self, filename):
         if self.runmgr.modelrunner.model.is_ann():

@@ -2,6 +2,20 @@
 
 from nkululeko.models.model import Model
 from nkululeko.reporting.multi_target_reporter import MultiTargetReporter
+from nkululeko.utils.targets import label_column
+
+
+def data_for_target(target, is_main, is_classification, df, feats):
+    """The rows of `df` and `feats` that have a label for `target`, with its
+    numeric labels in the column `target`. (None, None) if there are none."""
+    if is_main or df is None or df.shape[0] == 0:
+        return df, feats
+    labels = df[label_column(target)]
+    labeled = labels.notna().to_numpy()
+    if not labeled.any():
+        return None, None
+    labels = labels[labeled].astype(int if is_classification else float)
+    return df[labeled].assign(**{target: labels}), feats[labeled]
 
 
 class MultiTargetModel(Model):
@@ -11,7 +25,8 @@ class MultiTargetModel(Model):
     Keeping one nkululeko model per target instead of wrapping the estimator
     means that everything that depends on the labels (class weights, tuning,
     balancing, early stopping of xgb) works for each target as it does for a
-    single one.
+    single one. The models don't share anything, so unlike with the MLP the
+    other targets can't improve the first one.
     """
 
     def __init__(self, models, df_train, df_test, feats_train, feats_test):
@@ -46,37 +61,46 @@ class MultiTargetModel(Model):
         for model in self.models.values():
             model.set_id(run, epoch)
 
-    def set_testdata(self, data_df, feats_df):
-        super().set_testdata(data_df, feats_df)
-        for model in self.models.values():
-            model.set_testdata(data_df, feats_df)
-
-    def reset_test(self, df_test, feats_test):
-        super().reset_test(df_test, feats_test)
-        for model in self.models.values():
-            model.reset_test(df_test, feats_test)
-
     def train(self):
         for target, model in self.models.items():
             self.util.debug(f"training the model for target {target}")
             model.train()
 
     def predict(self):
-        reports = {target: model.predict() for target, model in self.models.items()}
+        """Evaluate each target on the samples that have a label for it."""
+        reports = {}
+        for i, (target, model) in enumerate(self.models.items()):
+            df, feats = data_for_target(
+                target,
+                i == 0,
+                self.util.exp_is_classification(),
+                self.df_test,
+                self.feats_test,
+            )
+            if df is not None:
+                model.reset_test(df, feats)
+                reports[target] = model.predict()
         return MultiTargetReporter(reports, self.run, self.epoch, context=self.context)
 
     def get_predictions(self):
-        """Predict all targets.
+        """Predict all targets for all samples.
 
         Returns:
             tuple: two dicts with the targets as keys, for the predictions and
             the class probabilities (None for regression) of each.
         """
-        results = {t: model.get_predictions() for t, model in self.models.items()}
+        results = {}
+        for target, model in self.models.items():
+            model.reset_test(self.df_test, self.feats_test)
+            results[target] = model.get_predictions()
         return (
             {t: predictions for t, (predictions, _) in results.items()},
             {t: probas for t, (_, probas) in results.items()},
         )
+
+    def get_estimators(self):
+        """The trained scikit-learn (compatible) estimator of each target."""
+        return self.clf
 
     def predict_sample(self, features):
         """Predict one sample: a dict with the prediction of each target."""

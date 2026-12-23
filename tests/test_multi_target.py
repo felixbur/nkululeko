@@ -5,16 +5,22 @@ import configparser
 import glob
 import os
 
+import audformat
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
 import nkululeko.experiment as exp
+from nkululeko import infer, predict
+from nkululeko.bundle import export_bundle
+from nkululeko.experiment_context import ExperimentContext, use_context
+from nkululeko.feat_extract.feats_opensmile import Opensmileset
 from nkululeko.models.model_mlp_multi_target import MLPMultiTargetModel, MultiTargetLoss
 from nkululeko.models.model_multi_target import MultiTargetModel
 from nkululeko.nkululeko import doit
 from nkululeko.utils.errors import NkululukoError
+from nkululeko.utils.util import Util
 
 EMOTIONS = np.array(["anger", "neutral", "sadness"])
 SPLITS = {"train": 90, "dev": 30, "test": 45}
@@ -118,11 +124,10 @@ class TestClassicModels:
     def test_classification(self, tmp_path, model):
         _write_data(tmp_path)
         result, scores = _run(tmp_path, DATA=CLASSES, MODEL={"type": model})
-        assert set(scores) == {"emotion", "gender", "mean"}
+        assert set(scores) == {"emotion", "gender"}
         assert min(scores.values()) > 0.7
-        assert result == pytest.approx(
-            (scores["emotion"] + scores["gender"]) / 2, abs=1e-3
-        )
+        # the first target is the one that counts
+        assert result == pytest.approx(scores["emotion"], abs=1e-3)
 
     @pytest.mark.parametrize("model", ["svr", "xgr", "knn_reg", "lin_reg", "tree_reg"])
     def test_regression(self, tmp_path, model):
@@ -133,7 +138,7 @@ class TestClassicModels:
             DATA=VALUES,
             MODEL={"type": model, "measure": "ccc", "C_val": 1},
         )
-        assert set(scores) == {"arousal", "valence", "mean"}
+        assert set(scores) == {"arousal", "valence"}
         assert min(scores.values()) > 0.5
 
     @pytest.mark.parametrize(
@@ -241,6 +246,22 @@ class TestMLP:
         outputs = torch.tensor([[1.0, 2.0], [1.0, 2.0]])
         assert loss(outputs, torch.zeros(2, 2)).item() == pytest.approx(1 + 0.5 * 4)
 
+    def test_loss_ignores_missing_labels(self):
+        nan = float("nan")
+        cross = torch.nn.CrossEntropyLoss()
+        loss = MultiTargetLoss([cross, cross], [slice(0, 2), slice(2, 4)], [1, 1], True)
+        outputs = torch.randn(3, 4, requires_grad=True)
+        value = loss(outputs, torch.tensor([[0, nan], [1, 1], [0, nan]]))
+        expected = cross(outputs[:, :2], torch.tensor([0, 1, 0])) + cross(
+            outputs[1:2, 2:], torch.tensor([1])
+        )
+        assert value.item() == pytest.approx(expected.item())
+        value.backward()
+        assert torch.isfinite(outputs.grad).all()
+        assert (outputs.grad[[0, 2], 2:] == 0).all()
+        # a batch without any label still gives a loss to call backward() on
+        loss(outputs, torch.full((3, 2), nan)).backward()
+
 
 @pytest.mark.parametrize("model", [{"type": "svm"}, MLP], ids=["svm", "mlp"])
 def test_each_test_database_is_evaluated_for_each_target(tmp_path, model):
@@ -264,7 +285,7 @@ class TestCheckpoints:
         assert isinstance(model, MultiTargetModel)
         predictions, _ = model.get_predictions()
         assert set(predictions) == {"emotion", "gender"}
-        assert (predictions["gender"] == expr.df_test["gender"]).mean() > 0.8
+        assert (predictions["gender"] == expr.df_test["encoded_gender"]).mean() > 0.8
         assert model.predict().result.test == pytest.approx(
             expr.runmgr.best_results[0].result.test
         )
@@ -281,17 +302,18 @@ class TestCheckpoints:
 
 
 class TestData:
-    def test_labels_are_encoded_per_target(self, tmp_path):
+    def test_other_targets_are_encoded_in_their_own_column(self, tmp_path):
         _write_data(tmp_path)
         expr = _load(tmp_path, DATA=CLASSES)
         assert set(expr.label_encoders) == {"emotion", "gender"}
         assert expr.label_encoder is expr.label_encoders["emotion"]
         for df in (expr.df_train, expr.df_test):
-            decoded = expr.label_encoders["gender"].inverse_transform(df["gender"])
-            assert (decoded == df["class_label_gender"]).all()
+            codes = df["encoded_gender"].astype(int)
+            decoded = expr.label_encoders["gender"].inverse_transform(codes)
+            assert (decoded == df["gender"]).all()  # the original is kept
             assert set(df["class_label"]) == set(EMOTIONS)
 
-    def test_labels_option_filters_the_first_target_only(self, tmp_path):
+    def test_labels_list_is_for_the_first_target(self, tmp_path):
         _write_data(tmp_path)
         expr = _load(tmp_path, DATA={**CLASSES, "labels": ["neutral", "anger"]})
         assert set(expr.df_train["class_label"]) == {"anger", "neutral"}
@@ -301,23 +323,82 @@ class TestData:
         assert second.labels == ["female", "male"]
         assert "labels" not in second.config["DATA"]
 
+    def test_labels_of_other_targets_are_masked_not_dropped(self, tmp_path):
+        _write_data(tmp_path)
+        labels = {"emotion": ["neutral", "anger"], "speaker": ["train0", "train1"]}
+        data = {"target": ["emotion", "speaker"], "labels": labels}
+        expr = _load(tmp_path, DATA=data)
+        train = expr.df_train
+        assert set(train["class_label"]) == {"anger", "neutral"}
+        assert set(train["speaker"]) == {f"train{i}" for i in range(5)}
+        has_label = train["encoded_speaker"].notna()
+        assert set(train["speaker"][has_label]) == {"train0", "train1"}
+        assert list(expr.label_encoders["speaker"].classes_) == ["train0", "train1"]
+
+    def test_selected_labels_must_occur(self, tmp_path):
+        _write_data(tmp_path)
+        data = {**CLASSES, "labels": {"gender": ["femle", "male"]}}
+        with pytest.raises(NkululukoError, match="less than two of the labels"):
+            _load(tmp_path, DATA=data)
+
     @staticmethod
     def _without_some_genders(split, df):
         df.loc[:9, "gender"] = np.nan
         return df
 
-    def test_samples_without_all_labels_are_dropped(self, tmp_path):
+    @pytest.mark.parametrize("model", [{"type": "svm"}, MLP], ids=["svm", "mlp"])
+    def test_missing_labels_of_other_targets_cost_no_samples(self, tmp_path, model):
         _write_data(tmp_path, self._without_some_genders)
-        expr = _load(tmp_path, DATA=CLASSES)
-        assert (len(expr.df_train), len(expr.df_test)) == (80, 35)
-        single = _load(tmp_path, name="single", DATA={"target": "emotion"})
-        assert len(single.df_train) == 90
+        _, scores = _run(tmp_path, EXP={"epochs": 4}, DATA=CLASSES, MODEL=model)
+        assert min(scores.values()) > 0.7
+        expr = _load(tmp_path, name="again", DATA=CLASSES)
+        assert (len(expr.df_train), len(expr.df_test)) == (90, 45)
+        assert expr.df_test["encoded_gender"].notna().sum() == 35
 
-    def test_split_cached_by_a_single_target_run_is_rebuilt(self, tmp_path):
-        _write_data(tmp_path, self._without_some_genders)
-        assert len(_load(tmp_path, DATA={"target": "emotion"}).df_train) == 90
+    def test_missing_labels_in_regression(self, tmp_path):
+        def change(split, df):
+            df.loc[::2, "valence"] = np.nan
+            return df
+
+        _write_data(tmp_path, change)
+        model = {**MLP, "type": "mlp_reg", "loss": "1-ccc", "measure": "ccc"}
+        exp_options = {**REGRESSION, "epochs": 6}
+        _, scores = _run(tmp_path, EXP=exp_options, DATA=VALUES, MODEL=model)
+        assert min(scores.values()) > 0.6
+
+    def test_samples_without_the_first_label_are_dropped(self, tmp_path):
+        def change(split, df):
+            df.loc[:9, "emotion"] = np.nan
+            return df
+
+        _write_data(tmp_path, change)
         assert len(_load(tmp_path, DATA=CLASSES).df_train) == 80
-        assert len(_load(tmp_path, DATA=CLASSES).df_train) == 80  # its own cache
+
+    def test_database_without_the_other_target(self, tmp_path):
+        _write_data(
+            tmp_path, lambda s, df: df.drop(columns="gender") if s == "dev" else df
+        )
+        data = {**CLASSES, "dev.split_strategy": "train"}
+        expr = _load(tmp_path, splits=("train", "dev", "test"), DATA=data)
+        assert len(expr.df_train) == 120
+        assert expr.df_train["encoded_gender"].notna().sum() == 90
+
+    @pytest.mark.parametrize("model", [{"type": "svm"}, MLP], ids=["svm", "mlp"])
+    def test_speakers_unseen_in_training(self, tmp_path, model):
+        """With speaker-disjoint splits, a speaker target has no usable label
+        in the test split: it is trained on, but not evaluated."""
+        _write_data(tmp_path)
+        data = {"target": ["emotion", "speaker"]}
+        result, scores = _run(tmp_path, EXP={"epochs": 4}, DATA=data, MODEL=model)
+        assert set(scores) == {"emotion"}
+        assert result > 0.8
+
+    def test_split_cached_without_the_other_target_is_rebuilt(self, tmp_path):
+        _write_data(tmp_path)
+        expr = _load(tmp_path, DATA={"target": "emotion"})
+        cache = f"{expr.util.get_path('store')}traindf.csv"
+        pd.read_csv(cache).drop(columns="gender").to_csv(cache, index=False)
+        assert _load(tmp_path, DATA=CLASSES).df_train["encoded_gender"].notna().all()
 
     def test_mapping_can_leave_labels_of_other_targets_unmapped(self, tmp_path):
         _write_data(tmp_path)
@@ -331,15 +412,15 @@ class TestData:
     @pytest.mark.parametrize(
         "change, message",
         [
-            (lambda s, df: df.drop(columns="gender"), "no column for the target"),
-            (lambda s, df: df.assign(gender=np.nan), "no sample has a label for every"),
+            (lambda s, df: df.drop(columns="emotion"), "no column for the target"),
+            (lambda s, df: df.drop(columns="gender"), "less than two different labels"),
             (
                 lambda s, df: df.assign(gender="male"),
-                "only one class for target 'gender'",
+                "less than two different labels for target 'gender'",
             ),
             (
-                lambda s, df: df.replace({"male": "other"}) if s == "test" else df,
-                "not seen in training for target 'gender'",
+                lambda s, df: df.replace({"anger": "joy"}) if s == "test" else df,
+                "not seen in training: \\['joy'\\]",
             ),
         ],
         ids=["no_column", "no_labels", "one_class", "unseen_class"],
@@ -360,6 +441,116 @@ class TestData:
             )
 
 
+class TestInference:
+    """The predict module, and bundle with infer, on a saved experiment."""
+
+    class _Extractor:
+        """Stands in for a feature extractor: looks the features up."""
+
+        def __init__(self, tmp_path):
+            feats = pd.read_csv(tmp_path / "feats.csv").set_index("file")
+            self.feats = feats[[f"f{i}" for i in range(5)]].astype("float32")
+
+        def extract_sample(self, file, sr):
+            return self.feats.loc[[file]].to_numpy()
+
+    def _predict(self, tmp_path, monkeypatch, config_file, df):
+        config = configparser.ConfigParser()
+        config.read(config_file)
+        util = Util("predict", context=ExperimentContext(config=config))
+        for file in df.index.get_level_values("file"):
+            os.makedirs(os.path.dirname(file), exist_ok=True)
+            open(file, "w").close()
+        monkeypatch.setattr(
+            predict, "_get_feature_extractor", lambda *_: self._Extractor(tmp_path)
+        )
+        monkeypatch.setattr(predict.audiofile, "read", lambda file, **_: (file, 1))
+        return predict._predict_with_model(df, None, util)
+
+    def _infer(self, tmp_path, config_file, df):
+        bundle = infer._load_bundle(
+            export_bundle(config_file, str(tmp_path / "bundle"))
+        )
+        context = infer._setup_context(bundle)
+        files = df.index.get_level_values("file")
+        feats = self._Extractor(tmp_path).feats.loc[files].set_axis(df.index)
+        return bundle, infer._predict_from_bundle(
+            feats, bundle, Util("infer", context=context)
+        )
+
+    def _test_split(self, tmp_path):
+        return audformat.utils.read_csv(tmp_path / "test.csv")
+
+    @pytest.mark.parametrize("model", [{"type": "svm"}, MLP], ids=["svm", "mlp"])
+    def test_classification(self, tmp_path, monkeypatch, model):
+        _write_data(tmp_path)
+        config_file = _write_config(
+            tmp_path,
+            EXP={"save": True, "epochs": 4},
+            DATA=CLASSES,
+            FEATS={"scale": "standard"},
+            MODEL=model,
+        )
+        doit(config_file)
+        df = self._test_split(tmp_path)
+        by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
+        bundle, by_infer = self._infer(tmp_path, config_file, df)
+
+        columns = {f"emotion_{c}" for c in [*EMOTIONS, "predicted"]}
+        columns |= {f"gender_{c}" for c in ["female", "male", "predicted"]}
+        for result in (by_predict, by_infer):
+            assert set(result.columns) == columns
+            for target in ("emotion", "gender"):
+                assert (result[f"{target}_predicted"] == df[target]).mean() > 0.8
+        assert bundle["manifest"]["targets"] == ["emotion", "gender"]
+        assert bundle["manifest"]["target_labels"]["gender"] == ["female", "male"]
+
+    @pytest.mark.parametrize(
+        "model",
+        [{"type": "lin_reg"}, {**MLP, "type": "mlp_reg", "loss": "1-ccc"}],
+        ids=["lin_reg", "mlp_reg"],
+    )
+    def test_regression(self, tmp_path, monkeypatch, model):
+        _write_data(tmp_path)
+        config_file = _write_config(
+            tmp_path,
+            EXP={**REGRESSION, "save": True, "epochs": 6},
+            DATA=VALUES,
+            FEATS={"scale": "standard"},
+            MODEL={**model, "measure": "ccc"},
+        )
+        doit(config_file)
+        df = self._test_split(tmp_path)
+        by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
+        _, by_infer = self._infer(tmp_path, config_file, df)
+        assert list(by_infer.columns) == ["arousal_predicted", "valence_predicted"]
+        np.testing.assert_allclose(by_predict, by_infer, atol=1e-4)
+        for target in ("arousal", "valence"):
+            assert df[target].corr(by_infer[f"{target}_predicted"]) > 0.8
+
+    def test_single_target_output_is_unchanged(self, tmp_path, monkeypatch):
+        _write_data(tmp_path)
+        config_file = _write_config(
+            tmp_path, EXP={"save": True}, DATA={"target": "emotion"}
+        )
+        doit(config_file)
+        df = self._test_split(tmp_path)
+        by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
+        bundle, by_infer = self._infer(tmp_path, config_file, df)
+        assert set(by_predict.columns) == {*EMOTIONS, "predicted"}
+        assert set(by_infer.columns) == {*EMOTIONS, "predicted"}
+        assert "targets" not in bundle["manifest"]
+
+
+def test_opensmile_is_found_by_its_feats_type(tmp_path):
+    config = configparser.ConfigParser()
+    config.read(_write_config(tmp_path, DATA=CLASSES))
+    context = ExperimentContext(config=config)
+    with use_context(context):
+        extractor = predict._get_feature_extractor("os", Util("x", context=context))
+    assert isinstance(extractor, Opensmileset)
+
+
 class TestModules:
     def _experiment(self, tmp_path):
         config = configparser.ConfigParser()
@@ -374,7 +565,7 @@ class TestModules:
         # the other target is an ordinary column, so it is not encoded
         assert set(expr.df_train["gender"]) == {"female", "male"}
 
-    @pytest.mark.parametrize("module", ["predict", "bundle", "flags", "optim", "test"])
+    @pytest.mark.parametrize("module", ["flags", "optim", "test"])
     def test_other_modules_reject_several_targets(self, tmp_path, module):
         with pytest.raises(NkululukoError, match=f"{module} module does not support"):
             self._experiment(tmp_path).set_module(module)

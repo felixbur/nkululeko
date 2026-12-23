@@ -140,9 +140,10 @@ Internal data conventions
 	replaces it with the first entry and keeps all of them in
 	`context.targets` (see `nkululeko/utils/targets.py`). Code that supports
 	several targets asks `get_multi_targets(context)`, and can get a context
-	for each one from `context.for_target(name)`. The other targets are
-	label-encoded in place like the first one, with their original values in
-	`class_label_<target>` and their encoders in `context.label_encoders`.
+	for each one from `context.for_target(name)`. The first target is the
+	main one: only its missing labels drop a sample. The numeric labels of
+	each other target are in its own column, `label_column(target)`, with NaN
+	for "no label"; the encoders are in `context.label_encoders`.
 	An option that is only defined for one target belongs in the list of
 	`check_multi_target_config()`, so that it is not silently ignored.
 

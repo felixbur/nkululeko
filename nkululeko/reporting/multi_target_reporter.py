@@ -1,37 +1,30 @@
 # multi_target_reporter.py
 """Report for experiments with several targets (see nkululeko.utils.targets)."""
 
-import numpy as np
-
 from nkululeko.reporting.defines import Header
 from nkululeko.reporting.report_item import ReportItem
 from nkululeko.reporting.reporter import Reporter, _safe_path
 
 
 class MultiTargetReporter(Reporter):
-    """One Reporter per target, plus their mean as the overall result.
-
-    ``result.test`` is the unweighted mean of the targets' scores. It is what
-    the best epoch and run are selected by, and what the module returns.
+    """One Reporter per target. The first target is the main one: its result
+    is the overall result, which the best epoch and run are selected by and
+    which can be compared to that of a run with only this target.
     """
 
     def __init__(self, reports, run, epoch, context=None):
         """Constructor.
 
         Args:
-            reports (dict[str, Reporter]): the report of each target
+            reports (dict[str, Reporter]): the report of each target that has
+                labels in the evaluated data, starting with the main one
             run (int): number of run
             epoch (int): number of epoch
             context: the context of the whole experiment, not of one target
         """
         super().__init__([], [], run, epoch, context=context)
         self.reports = reports
-        results = [r.result for r in reports.values()]
-        for key in ("test", "train", "loss", "loss_eval"):
-            setattr(
-                self.result, key, float(np.mean([getattr(r, key) for r in results]))
-            )
-        self.result.metric = f"mean {self.METRIC}"
+        self.result = next(iter(reports.values())).result
         scores = ", ".join(f"{t}: {r.result.test:.4f}" for t, r in reports.items())
         self.util.debug(f"{self.METRIC} per target: {scores}")
 
@@ -62,7 +55,7 @@ class MultiTargetReporter(Reporter):
 
     def print_results(self, epoch=None, file_name=None):
         """Print the results of each target, and a summary with one line per
-        target and the mean."""
+        target."""
         if epoch is None:
             epoch = self.epoch
         for target, report in self.reports.items():
@@ -70,7 +63,6 @@ class MultiTargetReporter(Reporter):
         if file_name is None:
             file_name = f"{self.util.get_exp_name()}_{epoch}"
         lines = [f"{t}: {r.result.test_result_str()}" for t, r in self.reports.items()]
-        lines.append(f"mean: {self.METRIC}: {self.result.test:.3f}")
         summary = "\n".join(lines)
         self.util.debug(f"results per target:\n{summary}")
         path = _safe_path(
