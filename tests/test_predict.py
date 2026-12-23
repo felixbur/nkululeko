@@ -1605,6 +1605,118 @@ class TestPredictWithModel:
 
         assert fake_model.predict_sample.call_count == 2
 
+    def _run_scaled(self, monkeypatch, tmp_path, scale, scaler_feats, model_type="svm"):
+        """Run `_predict_with_model` on two files with float32 features of
+        shape (1, 2). Returns (list of predict_sample inputs, util)."""
+        import nkululeko.experiment as expmod
+        import nkululeko.glob_conf as glob_conf
+        from nkululeko import predict as predict_mod
+
+        wavs = [tmp_path / "a.wav", tmp_path / "b.wav"]
+        for wav in wavs:
+            _write_silent_wav(wav)
+        seg_df, util, fake_model = _setup_predict_with_model_env(
+            monkeypatch, tmp_path, wavs
+        )
+        glob_conf.config["MODEL"]["type"] = model_type
+        if scale:
+            glob_conf.config["FEATS"]["scale"] = scale
+        expmod.Experiment().scaler_feats = scaler_feats
+        extractor = predict_mod._get_feature_extractor()
+        extractor.extract_sample.return_value = np.array(
+            [[2.0, 300.0]], dtype=np.float32
+        )
+        predict_mod._predict_with_model(seg_df, argparse.Namespace(), util)
+        return [c.args[0] for c in fake_model.predict_sample.call_args_list], util
+
+    @staticmethod
+    def _fitted_scaler(scale):
+        """A Scaler as it is stored in the experiment, fitted on two features
+        with very different ranges."""
+        from nkululeko.scaler import Scaler
+
+        train = pd.DataFrame(
+            {"f1": [0.0, 1.0, 2.0], "f2": [100.0, 200.0, 600.0]}, index=list("abc")
+        )
+        speakers = pd.DataFrame({"speaker": ["s1", "s1", "s1"]}, index=train.index)
+        scaler_feats = Scaler(
+            speakers, speakers, train.copy(), train.copy(), scale, context=MagicMock()
+        )
+        scaler_feats.scale()
+        return scaler_feats
+
+    @pytest.mark.parametrize(
+        "scale, expected",
+        [
+            ("standard", [[1.2247449, 0.0]]),
+            ("minmax", [[1.0, 0.4]]),
+        ],
+    )
+    def test_scale_uses_fitted_scaler(self, monkeypatch, tmp_path, scale, expected):
+        """Regression for GH #505: samples were scaled by their own mean and
+        standard deviation instead of the scaler fitted in training."""
+        inputs, util = self._run_scaled(
+            monkeypatch, tmp_path, scale, self._fitted_scaler(scale)
+        )
+
+        assert len(inputs) == 2
+        for features in inputs:
+            np.testing.assert_allclose(features, expected, atol=1e-6)
+            # the MLP models need float32
+            assert features.dtype == np.float32
+            assert features.shape == (1, 2)
+        util.warn.assert_not_called()
+
+    @pytest.mark.parametrize("shape", [(2,), (1, 2)])
+    def test_scale_sample_keeps_shape_and_dtype(self, shape):
+        from nkululeko.predict import _scale_sample
+
+        features = np.array([2.0, 300.0], dtype=np.float32).reshape(shape)
+        scaled = _scale_sample(features, self._fitted_scaler("minmax").scaler)
+
+        assert scaled.shape == shape
+        assert scaled.dtype == np.float32
+        np.testing.assert_allclose(scaled.flatten(), [1.0, 0.4], atol=1e-6)
+
+    @pytest.mark.parametrize("scale", ["speaker", "bins", "standard"])
+    def test_scale_without_fitted_scaler_warns_once(self, monkeypatch, tmp_path, scale):
+        """speaker and bins have no scaler for new samples, and an experiment
+        may have been saved without one: per-sample scaling and one warning."""
+        scaler_feats = None if scale == "standard" else self._fitted_scaler(scale)
+        inputs, util = self._run_scaled(monkeypatch, tmp_path, scale, scaler_feats)
+
+        assert len(inputs) == 2
+        for features in inputs:
+            np.testing.assert_allclose(features, [[-1.0, 1.0]])
+        util.warn.assert_called_once()
+        assert f"FEATS.scale = {scale}" in util.warn.call_args.args[0]
+        assert "unreliable" in util.warn.call_args.args[0]
+
+    def test_no_scaling_without_scale(self, monkeypatch, tmp_path):
+        inputs, util = self._run_scaled(
+            monkeypatch, tmp_path, None, self._fitted_scaler("standard")
+        )
+
+        for features in inputs:
+            np.testing.assert_array_equal(features, [[2.0, 300.0]])
+        util.warn.assert_not_called()
+
+    @pytest.mark.parametrize("scale", ["standard", "speaker"])
+    def test_finetune_model_is_not_scaled(self, monkeypatch, tmp_path, scale):
+        """Finetuned models take the raw (here: silent) audio signal."""
+        inputs, util = self._run_scaled(
+            monkeypatch,
+            tmp_path,
+            scale,
+            self._fitted_scaler(scale),
+            model_type="finetune",
+        )
+
+        for signal in inputs:
+            assert signal.shape == (1, 1600)
+            assert not signal.any()
+        util.warn.assert_not_called()
+
 
 class TestPredictWithFeatures:
     def test_all_rows_failing_calls_error(self, monkeypatch, tmp_path):
