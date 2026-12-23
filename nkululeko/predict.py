@@ -909,6 +909,22 @@ def _flatten_features(features):
     return np.array(features).flatten()
 
 
+def _get_fitted_scaler(expr):
+    """The scaler that was fitted on the training data, or None if there is
+    none that fits new samples (per speaker, or binned)."""
+    scaler_feats = getattr(expr, "scaler_feats", None)
+    if getattr(scaler_feats, "scaler_type", None) in (None, "speaker", "bins"):
+        return None
+    return scaler_feats.scaler
+
+
+def _scale_sample(features, scaler):
+    """Scale the features of one sample, keeping their shape and dtype."""
+    features = np.asarray(features)
+    scaled = scaler.transform(features.reshape(1, -1))
+    return scaled.astype(features.dtype).reshape(features.shape)
+
+
 def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
     """Load the experiment from --config and run its best model on each file."""
     from nkululeko.experiment import Experiment
@@ -944,6 +960,14 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
 
     is_classification = util.exp_is_classification()
     scale_feats = util.config_val("FEATS", "scale", False)
+    scaler = _get_fitted_scaler(expr) if scale_feats else None
+    if scale_feats and scaler is None and not is_finetuned:
+        util.warn(
+            f"FEATS.scale = {scale_feats}: the experiment has no fitted scaler "
+            "that can be applied to new samples, so each sample is scaled by "
+            "its own mean and standard deviation. The predictions may be "
+            "unreliable."
+        )
 
     done_df, remaining_seg_df = (
         _load_resumable_rows(out_path, seg_df, restart, util)
@@ -978,7 +1002,9 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
                 result_dict = model.predict_sample(signal)
             else:
                 features = feature_extractor.extract_sample(signal, sr)
-                if scale_feats:
+                if scaler is not None:
+                    features = _scale_sample(features, scaler)
+                elif scale_feats:
                     features = (features - features.mean()) / features.std()
                 features = np.nan_to_num(features)
                 result_dict = model.predict_sample(features)

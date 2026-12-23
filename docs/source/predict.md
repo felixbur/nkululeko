@@ -97,6 +97,11 @@ list. For classification, the output contains one column per class label with
 the probability/score and a `predicted` column with the top-1 label. For
 regression, a single `predicted` column is written.
 
+If `FEATS.scale` is set, the features are scaled with the scaler that was
+fitted on the training data. This is not possible for `scale = speaker` and
+`scale = bins`: each sample is then scaled by its own mean and standard
+deviation, and a warning says that the predictions may be unreliable.
+
 ### Loop over microphone input using the FEATS section of a config
 
 ```bash
