@@ -234,6 +234,73 @@ class TestLoadBundle:
         assert bundle["feature_schema"]["num_features"] == 2
 
 
+class TestEncoding:
+    """Text files are UTF-8, whatever the default of the system is (#526)."""
+
+    LABELS = ["ärger", "怒り"]
+
+    def _bundle(self, path, encoding, labels):
+        for name in ("model", "label_encoder"):
+            (path / f"{name}.pkl").write_bytes(pickle.dumps(None))
+        ini = f"[DATA]\nlabels = {labels}\n"
+        (path / "inference.ini").write_bytes(ini.encode(encoding))
+        (path / "manifest.json").write_text('{"task": "classification"}')
+
+    @pytest.mark.parametrize(
+        "encoding, labels", [("utf-8", LABELS), ("cp1252", LABELS[:1])]
+    )
+    def test_read(self, tmp_path, encoding, labels):
+        """Bundles from Windows, exported by older versions, still load."""
+        from nkululeko.infer import _load_bundle
+
+        self._bundle(tmp_path, encoding, labels)
+        bundle = _load_bundle(str(tmp_path))
+        assert bundle["config"]["DATA"]["labels"] == str(labels)
+
+    def test_export(self, tmp_path, monkeypatch):
+        """Export with a default encoding that does not know the labels."""
+        import builtins
+
+        from nkululeko import bundle
+        from nkululeko.experiment_context import ExperimentContext
+
+        config_file = tmp_path / "exp.ini"
+        config_file.write_text(
+            f"[EXP]\nroot = {tmp_path}\nname = exp\ntype = classification\n"
+            "[DATA]\ndatabases = ['x']\ntarget = emotion\n"
+            "[FEATS]\ntype = ['os']\n[MODEL]\ntype = svm\n"
+        )
+        (tmp_path / "exp.save").touch()
+        (tmp_path / "exp.model").write_bytes(pickle.dumps(None))
+        config = configparser.ConfigParser()
+        config.read(config_file)
+        experiment = MagicMock(labels=self.LABELS, feats_train=None, label_encoder=None)
+        experiment.name = "übung"
+        experiment.context = ExperimentContext(config=config, module="test")
+        open_file = builtins.open
+
+        def open_ascii(file, mode="r", *args, encoding=None, **kwargs):
+            if "b" not in mode:
+                encoding = encoding or "ascii"
+            return open_file(file, mode, *args, encoding=encoding, **kwargs)
+
+        monkeypatch.setattr(bundle, "Experiment", lambda config: experiment)
+        monkeypatch.setattr(
+            bundle.Util, "get_save_name", lambda self: str(tmp_path / "exp.save")
+        )
+        monkeypatch.setattr(
+            bundle, "_get_model_path", lambda *args: str(tmp_path / "exp.model")
+        )
+        monkeypatch.setattr(builtins, "open", open_ascii)
+        bundle_dir = tmp_path / "bundle"
+        bundle.export_bundle(str(config_file), str(bundle_dir))
+
+        ini = (bundle_dir / "inference.ini").read_text(encoding="utf-8")
+        assert str(self.LABELS) in ini
+        readme = (bundle_dir / "README.md").read_text(encoding="utf-8")
+        assert "übung" in readme and "怒り" in readme
+
+
 class TestInferParser:
     """Test the CLI argument parser for infer module."""
 
@@ -318,6 +385,38 @@ class TestPredictFromBundle:
 
         assert "predicted" in results.columns
         assert results.iloc[0]["predicted"] in ["anger", "joy"]
+
+    @pytest.mark.parametrize("n_classes", [2, 3])
+    @pytest.mark.parametrize("encoder", [True, False])
+    def test_svm_labels_are_those_of_the_experiment(self, n_classes, encoder):
+        """SVC.predict() can differ from the most probable class (#525)."""
+        from sklearn.preprocessing import LabelEncoder
+        from sklearn.svm import SVC
+
+        from nkululeko.infer import _predict_from_bundle
+
+        rng = np.random.default_rng(0)
+        y_train = np.arange(60) % n_classes
+        x_train = rng.normal(size=(60, 4)) + 0.3 * y_train[:, None]
+        clf = SVC(C=0.1, probability=True, random_state=0).fit(x_train, y_train)
+        feats = pd.DataFrame(rng.normal(size=(200, 4)), columns=list("abcd"))
+        ids, probas = clf.predict(feats.values), clf.predict_proba(feats.values)
+        assert (ids != probas.argmax(axis=1)).any()
+
+        labels = ["anger", "fear", "joy"][:n_classes]
+        bundle = {
+            "model_clf": clf,
+            "scaler": None,
+            "label_encoder": LabelEncoder().fit(labels) if encoder else None,
+            "feature_schema": {"columns": list("abcd")},
+            "manifest": {"task": "classification"},
+        }
+        results = _predict_from_bundle(feats, bundle, MagicMock())
+
+        names = labels if encoder else [str(i) for i in range(n_classes)]
+        assert list(results.columns) == [*names, "predicted"]
+        assert list(results.predicted) == [names[i] for i in ids]
+        np.testing.assert_array_equal(results[names], probas)
 
     def test_regression_prediction(self, tmp_path):
         from nkululeko.infer import _predict_from_bundle
