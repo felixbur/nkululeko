@@ -111,7 +111,7 @@ def test_praat_sample_without_voice(context):
     extractor = _get_feature_extractor("praat", Util("test", context=context))
     noise = np.random.default_rng(0).normal(0, 1e-4, (1, 8000)).astype(np.float32)
     features = extractor.extract_sample(noise, 16000)
-    assert features.shape == (1, 45)
+    assert features.shape == (1, 42)
     assert np.isfinite(features).all()
 
 

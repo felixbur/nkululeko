@@ -847,6 +847,17 @@ class Experiment:
         self.__dict__.update(tmp_dict)
         self.context = context
         self.context.labels = self.labels
+        self._keep_praat_corpus_features()
+
+    def _keep_praat_corpus_features(self):
+        """Extract the praat features the loaded model was trained with."""
+        # not self.util: it was loaded as well and has the config of the training
+        feats_type = self.context.config.get("FEATS", "type", fallback="")
+        if self.feats_train is not None and "praat" in feats_type:
+            from nkululeko.feat_extract.feats_praat import keep_corpus_features
+
+            columns = self.feats_train.columns
+            keep_corpus_features(self.context, self.util, columns)
 
     def save(self, filename):
         if self.runmgr.modelrunner.model.is_ann():

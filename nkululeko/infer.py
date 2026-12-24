@@ -207,6 +207,12 @@ def _extract_features(files, bundle, util):
     # Get feature types from config
     feats_type = util.config_val_list("FEATS", "type", ["os"])
 
+    if "praat" in feats_type:
+        from nkululeko.feat_extract.feats_praat import keep_corpus_features
+
+        schema = bundle["feature_schema"] or {}
+        keep_corpus_features(util.context, util, schema.get("columns", []))
+
     # Disable feature caching for inference
     util.context.config["FEATS"]["no_reuse"] = "True"
     util.context.config["FEATS"]["needs_feature_extraction"] = "True"
