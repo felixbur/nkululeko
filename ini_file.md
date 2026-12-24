@@ -317,9 +317,9 @@ Feature extraction settings. Multiple feature types can be combined by listing t
     * **os**: [open smile features](https://audeering.github.io/opensmile-python/)
       * **set** = eGeMAPSv02 *(features set)*
       * **level** = functionals *(or frame: low-level descriptors per frame, see* [level](#feats)*)*
-      * **os.features**: list of selected features (disregard others)
+      * **os.features**: list of selected opensmile features (disregard others), takes precedence over [features](#feats)
     * **praat**: Praat selected features thanks to [David R. Feinberg scripts](https://github.com/drfeinberg/PraatScripts)
-      * **praat.features**: list of selected features (disregard others)
+      * **praat.features**: list of selected Praat features (disregard others), takes precedence over [features](#feats)
     * **voicesauce**: VoiceSauce-style voice-quality measures (H1, H2, H4, A1, A2, A3, and the spectral-tilt differences H1H2, H1A1, H1A2, H1A3, H2H4, plus CPP), computed via parselmouth/Praat rather than wrapping the (abandoned, incomplete) [opensauce-python](https://github.com/voicesauce/opensauce-python) tool -- see `nkululeko/feat_extract/feats_voicesauce_core.py` for details and caveats
     * **spectra**: Melspecs for convolutional networks
       * **fft_win_dur** = 25 *(msec analysis frame/window length)*
@@ -418,8 +418,8 @@ Feature extraction settings. Multiple feature types can be combined by listing t
   * no_reuse = False
 * **fail_threshold**: abort feature extraction if the failure rate exceeds this ratio (0.0–1.0)
   * fail_threshold = 0.5
-* **features**: disregard all other features and only use these the ones stated here.
-  * features = ['speechrate(nsyll / dur)', 'F0semitoneFrom27.5Hz_sma3nz_amean']
+* **features**: disregard all other features and only use the ones stated here. Applied to each feature type; a type with none of these features keeps all its features. To select features of one type only, use *os.features* or *praat.features*
+  * features = ['speechrate_nsyll_dur', 'F0semitoneFrom27.5Hz_sma3nz_amean']
 * **needs_feature_extraction**: force the features to be freshly extracted
   * needs_feature_extraction = False
 * **print_feats**: set this to False if you don't want os and praat feature names to be printed out
