@@ -543,6 +543,12 @@ Model and training specifications. In general, default values should work for cl
   * subsample = 1.0
 * **colsample_bytree**: subsample ratio of columns for XGBoost
   * colsample_bytree = 1.0
+* **tuning_params**: names of parameters to optimize with a grid search on the training data (5-fold cross-validation, the folds can share speakers). For models based on scikit-learn or XGBoost, e.g. svm, svr, knn, tree, xgb and xgr. Use the names of the library, e.g. *C* instead of *C_val*, and list the values to try for each one. Not used with *logo* or *k_fold_cross*. For more ways to optimize, see [OPTIM](#optim).
+  * tuning_params = ['max_depth', 'subsample']
+  * max_depth = [3, 6, 9]
+  * subsample = [0.5, 1.0]
+  * scoring = recall_macro
+* **scoring**: measure for *tuning_params*, a [scikit-learn scorer name](https://scikit-learn.org/stable/modules/model_evaluation.html#string-name-scorers), e.g. *recall_macro* (which is UAR) or *r2* for regression. Needed if *tuning_params* is set.
 * **random_seed**: random seed for reproducible results
   * random_seed = 42
   * a fixed seed makes every run produce an identical result, so `[EXP] runs` is automatically forced to 1 (with a warning) whenever this is set
