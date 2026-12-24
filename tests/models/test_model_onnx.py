@@ -60,7 +60,7 @@ def trained_model(model_class):
     feats_train = pd.DataFrame(rng.random((4, 5)))
     feats_test = pd.DataFrame(rng.random((2, 5)))
     model = model_class(df_train, df_test, feats_train, feats_test)
-    model.clf = MagicMock()
+    model.clf = MagicMock(spec=["predict_proba"])
     return model
 
 

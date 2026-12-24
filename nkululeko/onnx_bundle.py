@@ -7,6 +7,8 @@ is described in ``docs/source/bundle.md``; other tools (e.g. sherox) read it
 too, so a change that breaks them needs a new major ``bundle_version``.
 """
 
+import configparser
+import copy
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -14,6 +16,7 @@ import json
 import os
 
 import audeer
+import audiofile
 import numpy as np
 import pandas as pd
 
@@ -25,7 +28,6 @@ from nkululeko.bundle import (
     _build_readme,
     _get_scaler_obj,
 )
-from nkululeko.constants import SAMPLING_RATE
 from nkululeko.utils.files import safe_path
 from nkululeko.utils.sequences import is_sequence
 
@@ -37,6 +39,24 @@ SCALERS = ("standard", "robust", "minmax", "maxabs")
 # absolute and relative to the native output.
 TOLERANCE = 1e-4
 PROBE_ROWS = 256
+# Largest number of training files of which the sampling rate is read.
+RATE_FILES = 1000
+# [FEATS] options without a prefix that change the extracted features
+FEATURE_OPTIONS = (
+    "set",
+    "level",
+    "pooling",
+    "features",
+    "nan_strategy",
+    "fft_win_dur",
+    "fft_hop_dur",
+    "fft_nbands",
+    "size",
+    "assignments",
+    "with_os",
+)
+# feature types that fill missing values as set by [FEATS] nan_strategy
+NAN_STRATEGY_TYPES = ("praat", "voicesauce", "import")
 # feature types (or their first part) and the package that computes them
 EXTRACTOR_PACKAGES = {
     "os": "opensmile",
@@ -61,7 +81,7 @@ class BundleError(ValueError):
 # ---------------------------------------------------------------------------
 
 
-def _check_supported(util, model_type, scale_type, scaler, feats_train):
+def _check_supported(util, model_type, feats_type, scale_type, scaler_feats, feats):
     """Stop with an error if the experiment can't be represented faithfully."""
     supported = CLASSIFIERS if util.exp_is_classification() else REGRESSORS
     if model_type not in supported:
@@ -69,9 +89,9 @@ def _check_supported(util, model_type, scale_type, scaler, feats_train):
             f"ONNX bundles do not support [MODEL] type = {model_type} for this "
             f"task. Supported: {', '.join(supported)}."
         )
-    if feats_train is None or feats_train.empty:
+    if feats is None or feats.empty:
         util.error("The saved experiment has no training features.")
-    if is_sequence(feats_train):
+    if is_sequence(feats):
         util.error("ONNX bundles do not support frame-level feature sequences.")
     if scale_type:
         if scale_type not in SCALERS:
@@ -79,17 +99,29 @@ def _check_supported(util, model_type, scale_type, scaler, feats_train):
                 f"ONNX bundles do not support [FEATS] scale = {scale_type}. "
                 f"Supported: {', '.join(SCALERS)}."
             )
-        if scaler is None or not hasattr(scaler, "n_features_in_"):
+        if not hasattr(getattr(scaler_feats, "scaler", None), "n_features_in_"):
             util.error(
                 f"[FEATS] scale = {scale_type} is set, but the saved experiment "
                 "has no fitted scaler. Train the experiment again."
             )
-    nan_strategy = str(util.config_val("MODEL", "nan_strategy", "zero")).lower()
-    if nan_strategy in ("mean", "median"):
+    trained_scale = getattr(scaler_feats, "scaler_type", scale_type) or None
+    if trained_scale != (scale_type or None):
         util.error(
-            f"ONNX bundles do not support [MODEL] nan_strategy = {nan_strategy}: "
-            "the fill values are not stored with the experiment. Use zero."
+            f"The experiment was trained with [FEATS] scale = {trained_scale}, but "
+            f"the configuration has {scale_type or None}. Use the configuration "
+            "of the training."
         )
+    sections = ["MODEL"]
+    if any(ft in NAN_STRATEGY_TYPES for ft in feats_type):
+        sections.append("FEATS")
+    for section in sections:
+        strategy = str(util.config_val(section, "nan_strategy", "zero"))
+        if strategy.strip().lower() in ("mean", "median"):
+            util.error(
+                f"ONNX bundles do not support [{section}] nan_strategy = "
+                f"{strategy}: the fill values are not stored with the "
+                "experiment. Use zero."
+            )
 
 
 def _classes(util, label_encoder, class_ids):
@@ -117,8 +149,13 @@ def _probe(feats_train, scaler):
     return values
 
 
-def _native_outputs(model, feats, is_classifier):
-    """Predict from scaled features with the native model."""
+def _native_outputs(model, clf, feats, is_classifier):
+    """Predict from scaled features with the native model.
+
+    Returns:
+        tuple: The probabilities or values, and the predicted class ids as
+        reported by the experiment (None for regression).
+    """
     if model.is_ann():
         import torch
 
@@ -127,19 +164,19 @@ def _native_outputs(model, feats, is_classifier):
             outputs = model.model(torch.from_numpy(feats).to(model.device))
             if is_classifier:
                 outputs = torch.softmax(outputs, dim=1)
-        return outputs.cpu().numpy()
+        outputs = outputs.cpu().numpy()
+        return outputs, outputs.argmax(axis=1) if is_classifier else None
     if is_classifier:
-        return model.clf.predict_proba(feats)
-    return np.asarray(model.clf.predict(feats)).reshape(-1, 1)
+        return clf.predict_proba(feats), clf.predict(feats)
+    return np.asarray(clf.predict(feats)).reshape(-1, 1), None
 
 
-def _tied_neighbours(model, feats):
+def _tied_neighbours(clf, feats):
     """Find rows for which the choice of the k nearest neighbours is arbitrary.
 
     This happens with duplicates in the training data: if the k-th and the
     next neighbour are equally far, implementations may pick either one.
     """
-    clf = getattr(model, "clf", None)
     k = getattr(clf, "n_neighbors", None)
     if k is None or k >= clf.n_samples_fit_:
         return np.zeros(len(feats), dtype=bool)
@@ -147,24 +184,42 @@ def _tied_neighbours(model, feats):
     return np.isclose(distances[:, k - 1], distances[:, k])
 
 
-def _verify(util, graph_bytes, model, scaler, raw, is_classifier):
-    """Compare the ONNX graph with the native model, stop if they differ."""
+def _undecided(clf, feats, probabilities, uses_votes):
+    """Find rows for which rounding can change the predicted class."""
+    if uses_votes:
+        # an SVM decides between each pair of classes, the most votes win
+        clf = copy.copy(clf)
+        clf.decision_function_shape = "ovo"
+        margins = np.abs(clf.decision_function(feats)).reshape(len(feats), -1)
+        return margins.min(axis=1) <= TOLERANCE * max(1, margins.max())
+    best = np.sort(probabilities, axis=1)[:, -2:]
+    return best[:, -1] - best[:, 0] <= 2 * TOLERANCE
+
+
+def _verify(util, graph_bytes, model, clf, scaler, raw, class_ids):
+    """Compare the ONNX graph with the native model, stop if they differ.
+
+    Both the probabilities (or values) and the final classes are compared,
+    because the classes of an SVM do not follow from its probabilities.
+    """
     # like nkululeko.infer: scale, then replace NaN by zero
     feats = raw if scaler is None else scaler.transform(raw)
     feats = np.nan_to_num(feats, nan=0.0)
-    clear = ~_tied_neighbours(model, feats)
-    expected = _native_outputs(model, feats, is_classifier)[clear]
-    actual = _session(graph_bytes).run(None, {onnx_export.INPUT_NAME: raw})[0][clear]
-    same = (
-        len(expected) > 0
-        and actual.shape == expected.shape
-        and np.allclose(actual, expected, rtol=TOLERANCE, atol=TOLERANCE)
-    )
+    if not model.is_ann():
+        clear = ~_tied_neighbours(clf, feats)
+        feats, raw = feats[clear], raw[clear]
+    same = len(feats) > 0
+    if same:
+        is_classifier = class_ids is not None
+        expected, expected_ids = _native_outputs(model, clf, feats, is_classifier)
+        actual, *label = _session(graph_bytes).run(None, {onnx_export.INPUT_NAME: raw})
+        same = actual.shape == expected.shape and np.allclose(
+            actual, expected, rtol=TOLERANCE, atol=TOLERANCE
+        )
     if same and is_classifier:
-        # a different label is fine only if the native model has a tie
-        rows = np.arange(len(expected))
-        chosen = expected[rows, actual.argmax(axis=1)]
-        same = np.all(expected.max(axis=1) - chosen <= 2 * TOLERANCE)
+        ids = label[0] if label else np.asarray(class_ids)[actual.argmax(axis=1)]
+        undecided = _undecided(clf, feats, expected, uses_votes=bool(label))
+        same = np.all((ids == expected_ids) | undecided)
     if not same:
         util.error(
             "The ONNX graph does not reproduce the predictions of the trained "
@@ -180,25 +235,66 @@ def _feature_settings(util, feats_type):
         because their value is a path on this computer.
     """
     settings, omitted = {}, []
-    if "os" in feats_type:
+    prefixes = {ft.split("-")[0] for ft in feats_type}
+    if "audmodel" in prefixes:
+        # the audmodel extractor reads wav2vec2.layer
+        prefixes.add("wav2vec2")
+    if "os" in prefixes:
         # state the defaults, other tools don't know them
         settings = {"set": "eGeMAPSv02", "level": "functionals"}
     for key, value in util.config["FEATS"].items():
-        prefix = key.split(".")[0]
-        if key not in ("set", "level", "features") and not (
-            "." in key and any(ft.startswith(prefix) for ft in feats_type)
-        ):
+        prefix, dot, _ = key.partition(".")
+        if key not in FEATURE_OPTIONS and not (dot and prefix in prefixes):
             continue
         path = value.strip("'\" ")
+        # a folder can have the name of a normal value, e.g. "frame"
+        can_be_path = "/" in path or key.endswith(".model")
         if (
             path.startswith(("/", "~", "."))
             or "\\" in path
-            or os.path.exists(os.path.expanduser(path))
+            or (can_be_path and os.path.exists(path))
         ):
             omitted.append(key)
         else:
             settings[key] = value
     return settings, omitted
+
+
+def _sampling_rate(expr):
+    """Get the sampling rate of the training files, None if mixed or unknown.
+
+    For many files, only a part of them is read.
+    """
+    df_train = getattr(expr, "df_train", None)
+    if df_train is None or "file" not in df_train.index.names:
+        return None
+    files = df_train.index.get_level_values("file").unique()
+    rates = set()
+    for file in files[:: -(-len(files) // RATE_FILES) or 1]:
+        try:
+            rates.add(audiofile.sampling_rate(file))
+        except (OSError, RuntimeError):
+            return None
+        if len(rates) > 1:
+            return None
+    return rates.pop() if rates else None
+
+
+def _unique_names(columns):
+    """Number repeated names: two embeddings have both the columns 0, 1, 2...
+
+    The first one keeps its name, the next ones become "0.1", "0.2" and so on.
+    """
+    names = [str(column) for column in columns]
+    taken, seen, unique = set(names), set(), []
+    for name in names:
+        candidate, number = name, 0
+        while candidate in seen or (number and candidate in taken):
+            number += 1
+            candidate = f"{name}.{number}"
+        seen.add(candidate)
+        unique.append(candidate)
+    return unique
 
 
 def _versions(packages):
@@ -214,12 +310,32 @@ def _versions(packages):
 
 def _tensor_info(value_info):
     """Describe a graph input or output; None is the dynamic batch axis."""
-    dims = value_info.type.tensor_type.shape.dim
+    from onnx import TensorProto
+
+    tensor_type = value_info.type.tensor_type
+    dims = tensor_type.shape.dim
     return {
         "name": value_info.name,
-        "dtype": "float32",
+        "dtype": "int64" if tensor_type.elem_type == TensorProto.INT64 else "float32",
         "shape": [d.dim_value if d.HasField("dim_value") else None for d in dims],
     }
+
+
+def _output_info(value_info):
+    """Describe a graph output, its name also is its role."""
+    info = _tensor_info(value_info)
+    return {**info, "role": info["name"], "kind": "tensor"}
+
+
+def _load_model(expr, util):
+    """Load the best model on the CPU, also if it was trained on a GPU."""
+    # the saved run manager can have its own copy of the configuration
+    runmgr = expr.runmgr
+    for owner in (util, runmgr, getattr(runmgr, "modelrunner", None)):
+        config = getattr(getattr(owner, "context", None), "config", None)
+        if config is not None:
+            config["MODEL"]["device"] = "cpu"
+    return runmgr.get_best_model()
 
 
 def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
@@ -259,29 +375,38 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
     target = util.config_val("DATA", "target", "emotion")
     scaler = _get_scaler_obj(expr) if scale_type else None
     feats_train = expr.feats_train
-    _check_supported(util, model_type, scale_type, scaler, feats_train)
+    scaler_feats = getattr(expr, "scaler_feats", None)
+    _check_supported(
+        util, model_type, feats_type, scale_type, scaler_feats, feats_train
+    )
 
-    # the export must work on a computer without the GPU used for training
-    util.set_config_val("MODEL", "device", "cpu")
-    model = expr.runmgr.get_best_model()
+    model = _load_model(expr, util)
     n_features = feats_train.shape[1]
+    clf = None
     if model.is_ann():
         core = onnx_export.mlp_to_onnx(model.model, n_features, is_classifier)
     else:
-        if is_classifier and not hasattr(model.clf, "predict_proba"):
+        clf = onnx_export.fitted_estimator(model.clf)
+        if is_classifier and not hasattr(clf, "predict_proba"):
             util.error("ONNX bundles need a classifier with class probabilities.")
-        core = onnx_export.sklearn_to_onnx(model.clf, [None, n_features])
+        core = onnx_export.sklearn_to_onnx(clf, [None, n_features])
     raw = _probe(feats_train, scaler)
-    graph = onnx_export.build_graph(core, scaler, raw, is_classifier)
+    # the class that an SVM predicts can differ from the most probable one
+    with_label = model_type == "svm"
+    graph = onnx_export.build_graph(core, scaler, raw, is_classifier, with_label)
     graph_bytes = graph.SerializeToString()
-    _verify(util, graph_bytes, model, scaler, raw, is_classifier)
+    outputs = [_output_info(output) for output in graph.graph.output]
+    class_ids = None
+    if is_classifier:
+        class_ids = range(outputs[0]["shape"][1]) if clf is None else clf.classes_
+    _verify(util, graph_bytes, model, clf, scaler, raw, class_ids)
 
     manifest = _build_manifest(expr, util, labels, feats_type, scale_type, model_type)
     settings, omitted = _feature_settings(util, feats_type)
     features = {"type": feats_type, **settings}
     if scale_type:
         features["scale"] = scale_type
-    features["sampling_rate"] = SAMPLING_RATE
+    features["sampling_rate"] = _sampling_rate(expr)
     features["granularity"] = "one vector per file or segment"
     features["extractor_versions"] = _versions(
         EXTRACTOR_PACKAGES[ft.split("-")[0]]
@@ -294,9 +419,7 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
             f"not writing {omitted} to the bundle, because the values are local "
             "paths. The bundle can only be used with ready-made features."
         )
-    output = _tensor_info(graph.graph.output[0])
-    output["role"] = output["name"]
-    output["kind"] = "tensor"
+    source = "label" if with_label else "argmax" if is_classifier else "value"
     manifest.update(
         {
             "bundle_version": BUNDLE_VERSION,
@@ -311,17 +434,14 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
                 "opset": {o.domain: o.version for o in graph.opset_import},
                 "ir_version": graph.ir_version,
                 "input": _tensor_info(graph.graph.input[0]),
-                "outputs": [output],
+                "outputs": outputs,
                 "exporter": _versions(
                     ["onnx", "torch"]
                     if model.is_ann()
                     else ["onnx", "skl2onnx", "onnxmltools", "scikit-learn", "xgboost"]
                 ),
             },
-            "prediction": {
-                "source": "argmax" if is_classifier else "value",
-                "output": output["name"],
-            },
+            "prediction": {"source": source, "output": outputs[-1]["name"]},
             "preprocessing": {
                 "input_stage": "raw",
                 "embedded": ([scale_type] if scale_type else []) + ["impute_zero"],
@@ -332,7 +452,6 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
         }
     )
     if is_classifier:
-        class_ids = range(output["shape"][1]) if model.is_ann() else model.clf.classes_
         label_encoder = getattr(expr, "label_encoder", None)
         manifest["classes"] = _classes(util, label_encoder, class_ids)
         if labels is not None:
@@ -344,7 +463,7 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
             manifest["target_divide_by"] = float(factor)
 
     schema = _build_feature_schema(feats_train)
-    schema["columns"] = [str(column) for column in schema["columns"]]
+    schema["columns"] = _unique_names(schema["columns"])
     config = _build_inference_ini(
         util, feats_type, scale_type, model_type, labels, target
     )
@@ -356,7 +475,7 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
         f.write(graph_bytes)
     with open(os.path.join(output_dir, "feature_schema.json"), "w") as f:
         json.dump(schema, f, indent=2)
-    with open(os.path.join(output_dir, "inference.ini"), "w") as f:
+    with open(os.path.join(output_dir, "inference.ini"), "w", encoding="utf-8") as f:
         config.write(f)
     manifest["checksums"] = {
         name: _sha256(os.path.join(output_dir, name))
@@ -364,7 +483,7 @@ def export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type):
     }
     with open(os.path.join(output_dir, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)
-    with open(os.path.join(output_dir, "README.md"), "w") as f:
+    with open(os.path.join(output_dir, "README.md"), "w", encoding="utf-8") as f:
         f.write(_build_readme(manifest, getattr(expr, "name", "nkululeko_model")))
     return output_dir
 
@@ -402,14 +521,58 @@ def _artifact(bundle_dir, manifest, key):
 def _check_tensor(what, declared, actual):
     """Compare the manifest entry of a graph input or output with the graph."""
     shape = [d if isinstance(d, int) else None for d in actual.shape]
-    if (declared["name"], declared["shape"]) != (actual.name, shape) or (
-        declared["dtype"],
-        actual.type,
-    ) != ("float32", "tensor(float)"):
+    dtype = "int64" if declared.get("role") == "label" else "float32"
+    if (declared["name"], declared["shape"], declared["dtype"], actual.type) != (
+        actual.name,
+        shape,
+        dtype,
+        "tensor(int64)" if dtype == "int64" else "tensor(float)",
+    ):
         raise BundleError(
             f"the {what} of the graph ({actual.name}, {actual.type}, {shape}) "
             f"does not match the manifest ({declared})"
         )
+
+
+def _check_outputs(manifest, actual):
+    """Check that the graph outputs fit the task and the prediction source.
+
+    Returns:
+        dict: Output names by role.
+    """
+    declared = manifest["onnx"]["outputs"]
+    names = {output["role"]: output["name"] for output in declared}
+    source = manifest["prediction"]["source"]
+    if manifest["task"] == "classification":
+        columns = len(manifest["classes"])
+        if len({c["id"] for c in manifest["classes"]}) != columns:
+            raise BundleError("the class ids are not unique")
+        sources = {
+            "argmax": ["probabilities"],
+            "label": ["probabilities", "label"],
+        }
+    else:
+        columns = 1
+        sources = {"value": ["value"]}
+    if source not in sources:
+        raise BundleError(f"unsupported prediction source: {source}")
+    roles = sources[source]
+    if len(declared) != len(roles) or set(names) != set(roles):
+        raise BundleError(f"expected the outputs {roles}, found {list(names)}")
+    if manifest["prediction"]["output"] != names[roles[-1]]:
+        raise BundleError(f"the prediction does not use the output {roles[-1]}")
+    by_name = {output.name: output for output in actual}
+    if len(by_name) != len(declared) or set(by_name) != set(names.values()):
+        raise BundleError(f"the graph has other outputs: {list(by_name)}")
+    for output in declared:
+        _check_tensor("output", output, by_name[output["name"]])
+    n_outputs = by_name[names[roles[0]]].shape[1]
+    if n_outputs != columns:
+        raise BundleError(
+            f"the graph has {n_outputs} output columns, the manifest "
+            f"describes {columns}"
+        )
+    return names
 
 
 def load_onnx_bundle(bundle_dir, manifest):
@@ -426,8 +589,6 @@ def load_onnx_bundle(bundle_dir, manifest):
     Raises:
         BundleError: If the bundle is malformed, damaged or not supported.
     """
-    import configparser
-
     version = str(manifest.get("bundle_version"))
     if version.split(".")[0] != BUNDLE_VERSION.split(".")[0]:
         raise BundleError(f"unsupported ONNX bundle version: {version}")
@@ -436,33 +597,31 @@ def load_onnx_bundle(bundle_dir, manifest):
         if preprocessing["input_stage"] != "raw" or preprocessing["external"]:
             raise BundleError("only fully embedded preprocessing is supported")
         config = configparser.ConfigParser()
-        config.read(_artifact(bundle_dir, manifest, "inference_config"))
+        config.read(
+            _artifact(bundle_dir, manifest, "inference_config"), encoding="utf-8"
+        )
         with open(_artifact(bundle_dir, manifest, "feature_schema")) as f:
             schema = json.load(f)
         columns = schema["columns"]
         session = _session(_artifact(bundle_dir, manifest, "model"))
-        inputs, outputs = session.get_inputs(), session.get_outputs()
-        declared = manifest["onnx"]["outputs"]
-        if len(inputs) != 1 or len(outputs) != 1 or len(declared) != 1:
-            raise BundleError("expected a graph with one input and one output")
+        inputs = session.get_inputs()
+        if len(inputs) != 1:
+            raise BundleError("expected a graph with one input")
         _check_tensor("input", manifest["onnx"]["input"], inputs[0])
-        _check_tensor("output", declared[0], outputs[0])
+        outputs = _check_outputs(manifest, session.get_outputs())
         if len(set(columns)) != len(columns) or len(columns) != inputs[0].shape[1]:
             raise BundleError(
                 f"the feature schema lists {len(set(columns))} different features, "
                 f"the graph expects {inputs[0].shape[1]}"
             )
-        is_classifier = manifest["task"] == "classification"
-        source = manifest["prediction"]["source"]
-        if source != ("argmax" if is_classifier else "value"):
-            raise BundleError(f"unsupported prediction source: {source}")
-        n_outputs = len(manifest["classes"]) if is_classifier else 1
-        if outputs[0].shape[1] != n_outputs:
-            raise BundleError(
-                f"the graph has {outputs[0].shape[1]} output columns, "
-                f"the manifest describes {n_outputs}"
-            )
-    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as e:
+    except (
+        KeyError,
+        TypeError,
+        AttributeError,
+        UnicodeDecodeError,
+        configparser.Error,
+        json.JSONDecodeError,
+    ) as e:
         raise BundleError(f"malformed bundle: {type(e).__name__}: {e}") from e
     return {
         "manifest": manifest,
@@ -470,6 +629,7 @@ def load_onnx_bundle(bundle_dir, manifest):
         "label_encoder": None,
         "feature_schema": schema,
         "onnx_session": session,
+        "onnx_outputs": outputs,
         "bundle_dir": bundle_dir,
     }
 
@@ -491,25 +651,36 @@ def predict_onnx(feats, bundle):
     """
     manifest = bundle["manifest"]
     columns = bundle["feature_schema"]["columns"]
-    feats = feats.set_axis([str(column) for column in feats.columns], axis=1)
+    original = [str(column) for column in feats.columns]
+    feats = feats.set_axis(_unique_names(original), axis=1)
     missing = [column for column in columns if column not in feats.columns]
     if missing:
         raise BundleError(f"{len(missing)} features are missing, e.g. {missing[:5]}")
-    feats = feats.loc[:, feats.columns.isin(columns)]
-    if not feats.columns.is_unique:
+    # of a repeated name the bundle must know all or none
+    known = pd.Series(feats.columns.isin(columns)).groupby(original)
+    if (known.any() != known.all()).any():
         raise BundleError("feature names are not unique")
     values = feats[columns].to_numpy(dtype=np.float32)
     if np.isinf(values).any():
         raise BundleError("features contain infinite values")
 
-    session = bundle["onnx_session"]
-    output = session.run(None, {session.get_inputs()[0].name: values})[0]
+    session, names = bundle["onnx_session"], bundle["onnx_outputs"]
+    values = {session.get_inputs()[0].name: values}
+    outputs = dict(zip(names, session.run(list(names.values()), values)))
     results = pd.DataFrame(index=feats.index)
     if manifest["task"] == "classification":
-        labels = [c["label"] for c in manifest["classes"]]
-        for i, label in enumerate(labels):
-            results[label] = output[:, i]
-        results["predicted"] = [labels[i] for i in output.argmax(axis=1)]
+        classes = {c["id"]: c["label"] for c in manifest["classes"]}
+        probabilities = outputs["probabilities"]
+        for i, label in enumerate(classes.values()):
+            results[label] = probabilities[:, i]
+        if "label" in outputs:
+            ids = outputs["label"].tolist()
+        else:
+            ids = [list(classes)[i] for i in probabilities.argmax(axis=1)]
+        unknown = set(ids) - set(classes)
+        if unknown:
+            raise BundleError(f"the graph predicts unknown classes: {unknown}")
+        results["predicted"] = [classes[i] for i in ids]
     else:
-        results["predicted"] = output[:, 0]
+        results["predicted"] = outputs["value"][:, 0]
     return results

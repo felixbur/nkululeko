@@ -9,6 +9,7 @@ The converters are optional dependencies (``pip install nkululeko[onnx]``) and
 are only imported when needed.
 """
 
+import inspect
 import io
 
 import numpy as np
@@ -20,6 +21,7 @@ IR_VERSION = 8
 
 INPUT_NAME = "input"
 PROBABILITIES = "probabilities"
+LABEL = "label"
 VALUE = "value"
 
 
@@ -50,11 +52,16 @@ def _register_xgboost():
     )
 
 
+def fitted_estimator(estimator):
+    """Return the model that a hyperparameter search selected, if there was one."""
+    return getattr(estimator, "best_estimator_", estimator)
+
+
 def sklearn_to_onnx(estimator, input_shape):
     """Convert a fitted scikit-learn or xgboost estimator.
 
     Args:
-        estimator: The fitted estimator.
+        estimator: The fitted estimator, or a fitted search like GridSearchCV.
         input_shape (list): Input shape, e.g. ``[None, 88]`` for a dynamic
             batch of 88 features.
 
@@ -65,11 +72,13 @@ def sklearn_to_onnx(estimator, input_shape):
     """
     from skl2onnx import convert_sklearn
     from skl2onnx.common.data_types import FloatTensorType
+    from sklearn.base import ClassifierMixin
 
+    estimator = fitted_estimator(estimator)
     if type(estimator).__module__.split(".")[0] == "xgboost":
         _register_xgboost()
     options = None
-    if hasattr(estimator, "predict_proba"):
+    if isinstance(estimator, ClassifierMixin):
         # a plain matrix instead of a list of {class: probability} dicts
         options = {id(estimator): {"zipmap": False}}
     return convert_sklearn(
@@ -103,16 +112,20 @@ def mlp_to_onnx(net, n_features, is_classifier):
         net = torch.nn.Sequential(net, torch.nn.Softmax(dim=1))
     net.eval()
     output = PROBABILITIES if is_classifier else VALUE
+    options = {}
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        # newer versions of torch use another exporter by default
+        options["dynamo"] = False
     buffer = io.BytesIO()
     torch.onnx.export(
         net,
         (torch.zeros(2, n_features),),
         buffer,
-        dynamo=False,
         opset_version=TARGET_OPSET[""],
         input_names=[INPUT_NAME],
         output_names=[output],
         dynamic_axes={INPUT_NAME: {0: "batch"}, output: {0: "batch"}},
+        **options,
     )
     return onnx.load_from_string(buffer.getvalue())
 
@@ -165,19 +178,20 @@ def _scaling_dtype(scaler, steps, probe):
     return np.float64
 
 
-def build_graph(core, scaler, probe, is_classifier):
+def build_graph(core, scaler, probe, is_classifier, with_label=False):
     """Embed scaling and NaN handling in front of a converted model.
 
     The result does what ``nkululeko.infer`` does: scale, then replace NaN by
-    zero, then predict. Only the probabilities (or the regression value) are
-    exposed. The class id that converters add is dropped, because for SVMs it
-    can differ from the most probable class, which is what nkululeko predicts.
+    zero, then predict. The first output are the probabilities or the
+    regression value. The class id is only needed for SVMs, where it can differ
+    from the most probable class.
 
     Args:
         core (onnx.ModelProto): The converted model.
         scaler: The fitted scaler, or None.
         probe (np.ndarray): Some raw float32 feature rows.
         is_classifier (bool): Whether the model is a classifier.
+        with_label (bool): If True, the class id is a second output.
 
     Returns:
         onnx.ModelProto: The complete, checked graph.
@@ -218,21 +232,25 @@ def build_graph(core, scaler, probe, is_classifier):
 
     output = PROBABILITIES if is_classifier else VALUE
     n_outputs = core_output.type.tensor_type.shape.dim[1].dim_value
+    last = [helper.make_node("Identity", [core_output.name], [output])]
+    outputs = [
+        helper.make_tensor_value_info(output, TensorProto.FLOAT, ["batch", n_outputs])
+    ]
+    if with_label:
+        label = core.graph.output[0].name
+        last.append(helper.make_node("Cast", [label], [LABEL], to=TensorProto.INT64))
+        outputs.append(
+            helper.make_tensor_value_info(LABEL, TensorProto.INT64, ["batch"])
+        )
     graph = helper.make_graph(
-        nodes
-        + list(core.graph.node)
-        + [helper.make_node("Identity", [core_output.name], [output])],
+        nodes + list(core.graph.node) + last,
         "nkululeko",
         [
             helper.make_tensor_value_info(
                 INPUT_NAME, TensorProto.FLOAT, ["batch", n_features]
             )
         ],
-        [
-            helper.make_tensor_value_info(
-                output, TensorProto.FLOAT, ["batch", n_outputs]
-            )
-        ],
+        outputs,
         initializer=constants + list(core.graph.initializer),
     )
     # converters may list a domain twice

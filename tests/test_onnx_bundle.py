@@ -18,7 +18,12 @@ pytest.importorskip("skl2onnx")
 pytest.importorskip("onnxmltools")
 
 from nkululeko.experiment_context import ExperimentContext, use_context
-from nkululeko.infer import _load_bundle, _predict_from_bundle
+from nkululeko.infer import (
+    _extract_features,
+    _load_bundle,
+    _predict_from_bundle,
+    _setup_context,
+)
 from nkululeko.onnx_bundle import (
     BundleError,
     export_onnx_bundle,
@@ -79,6 +84,7 @@ class Trained:
     def __init__(self, root, name, scale="standard", n_classes=3, model=None):
         self.classification = name in ("svm", "xgb", "knn", "tree", "bayes", "mlp")
         self.scale = scale
+        self.feats_type = ["os"]
         labels = LABELS[:n_classes]
         config = configparser.ConfigParser()
         config.read_dict(
@@ -105,10 +111,7 @@ class Trained:
         self.context.labels = labels
         self.util = Util("test", context=self.context)
 
-        rng = np.random.default_rng(0)
-        # features on very different scales, as with openSMILE
-        raw = rng.normal(size=(160, 12)) * np.logspace(-2, 3, 12) + 5
-        raw = pd.DataFrame(raw.astype(np.float32), columns=COLUMNS)
+        raw = self._raw(np.random.default_rng(0), 160)
         score = (raw / raw.std()).iloc[:, :4].sum(axis=1)
         if self.classification:
             target = pd.qcut(score, n_classes, labels=labels).astype(str)
@@ -136,10 +139,20 @@ class Trained:
         self.expr = SimpleNamespace(
             name="exp",
             feats_train=self._prepare(train),
-            scaler_feats=SimpleNamespace(scaler=self.scaler) if scale else None,
+            scaler_feats=(
+                SimpleNamespace(scaler=self.scaler, scaler_type=scale)
+                if scale
+                else None
+            ),
             label_encoder=self.encoder,
             runmgr=SimpleNamespace(get_best_model=lambda: self.model),
         )
+
+    @staticmethod
+    def _raw(rng, n):
+        # features on very different scales, as with openSMILE
+        raw = rng.normal(size=(n, 12)) * np.logspace(-2, 3, 12) + 5
+        return pd.DataFrame(raw.astype(np.float32), columns=COLUMNS)
 
     def _prepare(self, feats):
         values = self.scaler.transform(feats.values) if self.scaler else feats.values
@@ -152,7 +165,7 @@ class Trained:
                 self.util,
                 str(path),
                 self.context.labels,
-                ["os"],
+                self.feats_type,
                 self.scale,
             )
 
@@ -178,7 +191,12 @@ class Trained:
                 "task": "classification" if self.classification else "regression"
             },
         }
-        return _predict_from_bundle(self.held_out.copy(), bundle, self.util)
+        results = _predict_from_bundle(self.held_out.copy(), bundle, self.util)
+        if self.classification:
+            # the experiment reports predict(), not the most probable class
+            ids = self.model.clf.predict(self._prepare(self.held_out).values)
+            results["predicted"] = self.encoder.inverse_transform(ids)
+        return results
 
 
 def _assert_same(actual, expected):
@@ -257,16 +275,49 @@ def test_two_classes(tmp_path, name):
     _assert_same(predict_onnx(trained.held_out, bundle), trained.native())
 
 
-def test_most_probable_class_wins(tmp_path):
-    """SVC.predict() can differ from argmax(predict_proba()), infer uses the latter."""
-    trained = Trained(tmp_path / "root", "svm", model={"C_val": "0.01"})
-    feats = trained._prepare(trained.held_out).values
+@pytest.mark.parametrize("n_classes", [2, 3])
+@pytest.mark.parametrize("model", [{"C_val": "0.01"}, {"class_weight": "True"}])
+def test_svm_labels_are_those_of_the_experiment(tmp_path, n_classes, model):
+    """SVC.predict() can differ from the most probable class."""
+    trained = Trained(tmp_path / "root", "svm", n_classes=n_classes, model=model)
+    # many samples between the classes
+    feats = trained._raw(np.random.default_rng(1), 600)
+    scaled = trained._prepare(feats).values
     clf = trained.model.clf
-    probabilities = clf.predict_proba(feats)
+    expected = clf.predict(scaled)
+    assert (expected != clf.predict_proba(scaled).argmax(axis=1)).any()
+
     bundle = _load_bundle(trained.export(tmp_path / "bundle"))
-    expected = trained.encoder.inverse_transform(probabilities.argmax(axis=1))
-    assert (clf.predict(feats) != probabilities.argmax(axis=1)).any()
-    assert list(predict_onnx(trained.held_out, bundle).predicted) == list(expected)
+    results = predict_onnx(feats, bundle)
+
+    assert bundle["manifest"]["prediction"] == {"source": "label", "output": "label"}
+    assert list(results.predicted) == list(trained.encoder.inverse_transform(expected))
+    np.testing.assert_allclose(
+        results.drop(columns="predicted"), clf.predict_proba(scaled), atol=1e-5
+    )
+
+
+@pytest.mark.parametrize(
+    "name, parameter, values",
+    [
+        ("svm", "C", "[0.1, 1]"),
+        ("knn", "n_neighbors", "[3, 5]"),
+        ("xgr", "n_estimators", "[5, 10]"),
+        ("knn_reg", "n_neighbors", "[3, 5]"),
+    ],
+)
+def test_tuned_model(tmp_path, name, parameter, values):
+    """[MODEL] tuning_params leaves a GridSearchCV object as the model."""
+    scoring = "r2" if name in ("xgr", "knn_reg") else "recall_macro"
+    options = {
+        "tuning_params": f"['{parameter}']",
+        parameter: values,
+        "scoring": scoring,
+    }
+    trained = Trained(tmp_path / "root", name, model=options)
+    assert hasattr(trained.model.clf, "best_estimator_")
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    _assert_same(predict_onnx(trained.held_out, bundle), trained.native())
 
 
 def test_manifest(svm_bundle):
@@ -302,9 +353,16 @@ def test_manifest(svm_bundle):
             "kind": "tensor",
             "dtype": "float32",
             "shape": [None, 3],
-        }
+        },
+        {
+            "name": "label",
+            "role": "label",
+            "kind": "tensor",
+            "dtype": "int64",
+            "shape": [None],
+        },
     ]
-    assert manifest["prediction"] == {"source": "argmax", "output": "probabilities"}
+    assert manifest["prediction"] == {"source": "label", "output": "label"}
     assert manifest["preprocessing"]["embedded"] == ["standard", "impute_zero"]
     assert manifest["features"]["set"] == "eGeMAPSv02"
     assert set(manifest["checksums"]) == set(manifest["artifacts"].values())
@@ -330,7 +388,8 @@ output = session.run(
     [manifest["prediction"]["output"]],
     {manifest["onnx"]["input"]["name"]: np.load(sys.argv[2])},
 )[0]
-print(json.dumps([manifest["classes"][i]["label"] for i in output.argmax(1)]))
+labels = {c["id"]: c["label"] for c in manifest["classes"]}
+print(json.dumps([labels[i] for i in output.tolist()]))
 """
     result = subprocess.run(
         [sys.executable, "-c", script, bundle_dir, str(tmp_path / "feats.npy")],
@@ -371,9 +430,23 @@ class TestExportRefused:
         trained.expr.scaler_feats.scaler = scaler
         assert "no fitted scaler" in self._error(trained, tmp_path / "bundle")
 
+    def test_other_scaler_than_in_training(self, tmp_path):
+        trained = Trained(tmp_path / "root", "svm")
+        for scale in ("minmax", False):
+            trained.scale = scale
+            error = self._error(trained, tmp_path / "bundle")
+            assert "trained with [FEATS] scale = standard" in error
+
     def test_nan_strategy_without_fill_values(self, tmp_path):
         trained = Trained(tmp_path / "root", "svm", model={"nan_strategy": "mean"})
-        assert "nan_strategy" in self._error(trained, tmp_path / "bundle")
+        assert "[MODEL] nan_strategy" in self._error(trained, tmp_path / "bundle")
+
+    @pytest.mark.parametrize("feats_type", ["praat", "voicesauce", "import"])
+    def test_feature_nan_strategy_without_fill_values(self, tmp_path, feats_type):
+        trained = Trained(tmp_path / "root", "svm")
+        trained.context.config["FEATS"]["nan_strategy"] = "median"
+        trained.feats_type = [feats_type]
+        assert "[FEATS] nan_strategy" in self._error(trained, tmp_path / "bundle")
 
     def test_classifier_without_probabilities(self, tmp_path):
         from sklearn.svm import SVC
@@ -396,6 +469,26 @@ class TestExportRefused:
             "nkululeko.onnx_export.sklearn_to_onnx",
             lambda clf, shape: convert(other, shape),
         )
+        assert "does not reproduce" in self._error(trained, tmp_path / "bundle")
+
+    def test_graph_with_other_labels(self, tmp_path, monkeypatch):
+        """Equal probabilities are not enough for an SVM."""
+        import onnx
+
+        trained = Trained(tmp_path / "root", "svm", model={"C_val": "0.01"})
+        build = __import__("nkululeko.onnx_export", fromlist=["x"]).build_graph
+
+        def with_argmax(*args):
+            graph = build(*args)
+            node = next(n for n in graph.graph.node if n.output[0] == "label")
+            node.CopyFrom(
+                onnx.helper.make_node(
+                    "ArgMax", ["probabilities"], ["label"], axis=1, keepdims=0
+                )
+            )
+            return graph
+
+        monkeypatch.setattr("nkululeko.onnx_export.build_graph", with_argmax)
         assert "does not reproduce" in self._error(trained, tmp_path / "bundle")
 
     def test_directory_of_native_bundle(self, tmp_path):
@@ -444,10 +537,144 @@ def test_local_paths_are_not_exported(tmp_path):
     bundle = _load_bundle(bundle_dir)
     assert bundle["manifest"]["features"]["omitted_settings"] == ["os.model"]
 
-    from nkululeko.infer import _extract_features
-
     with pytest.raises(SystemExit):
         _extract_features(["a.wav"], bundle, trained.util)
+
+
+@pytest.mark.parametrize(
+    "feats_type, options, expected",
+    [
+        (["os"], {}, {"set": "eGeMAPSv02", "level": "functionals"}),
+        (
+            ["os"],
+            {"level": "frame", "pooling": "['mean']"},
+            {"set": "eGeMAPSv02", "level": "frame", "pooling": "['mean']"},
+        ),
+        (["praat"], {"nan_strategy": "drop"}, {"nan_strategy": "drop"}),
+        (["audmodel"], {"wav2vec2.layer": "2"}, {"wav2vec2.layer": "2"}),
+        (["wavlm-base"], {"wavlm.layer": "6"}, {"wavlm.layer": "6"}),
+        # options of feature types that are not used, or of the training
+        (["praat"], {"wavlm.layer": "6", "balancing": "smote"}, {}),
+    ],
+)
+def test_feature_settings(tmp_path, feats_type, options, expected):
+    """The bundle needs all options that change the extracted features."""
+    trained = Trained(tmp_path / "root", "tree")
+    trained.feats_type = feats_type
+    config = trained.context.config
+    config["FEATS"] = {"type": str(feats_type), **options}
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+
+    settings = dict(bundle["config"]["FEATS"])
+    assert settings.pop("type") == str(feats_type)
+    assert settings == expected
+    features = bundle["manifest"]["features"]
+    assert {key: features.get(key) for key in expected} == expected
+    assert not set(options) - set(expected) & set(features)
+
+
+def test_folder_with_the_name_of_a_setting(tmp_path, monkeypatch):
+    """Only values that can be a path are left out as local paths."""
+    for name in ("functionals", "2", "my_model"):
+        (tmp_path / name).mkdir()
+    monkeypatch.chdir(tmp_path)
+    trained = Trained(tmp_path / "root", "tree")
+    trained.feats_type = ["os", "wavlm-base"]
+    settings = {"wavlm.layer": "2", "wavlm.model": "my_model"}
+    trained.context.config["FEATS"].update(settings)
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    features = bundle["manifest"]["features"]
+    assert features["omitted_settings"] == ["wavlm.model"]
+    assert (features["level"], features["wavlm.layer"]) == ("functionals", "2")
+
+
+class TestSamplingRate:
+    def _rate(self, tmp_path, rates):
+        import audiofile
+
+        files = []
+        for i, rate in enumerate(rates):
+            files.append(str(tmp_path / f"{i}.wav"))
+            if rate:
+                audiofile.write(files[-1], np.zeros(100, np.float32), rate)
+        trained = Trained(tmp_path / "root", "tree")
+        index = pd.Index(files, name="file")
+        trained.expr.df_train = pd.DataFrame(index=index)
+        bundle_dir = trained.export(tmp_path / "bundle")
+        return _load_bundle(bundle_dir)["manifest"]["features"]["sampling_rate"]
+
+    @pytest.mark.parametrize(
+        "rates, expected",
+        [
+            ([44100, 44100], 44100),
+            ([8000, 16000], None),
+            # the second file does not exist
+            ([16000, None], None),
+            ([], None),
+        ],
+    )
+    def test_rate_of_training_files(self, tmp_path, rates, expected):
+        assert self._rate(tmp_path, rates) == expected
+
+    def test_part_of_many_files(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("nkululeko.onnx_bundle.RATE_FILES", 2)
+        assert self._rate(tmp_path, [8000] * 5) == 8000
+
+
+def test_two_embeddings_with_the_same_column_names(tmp_path):
+    trained = Trained(tmp_path / "root", "tree")
+    # two embeddings of six numbers each, and a feature named like a suffix
+    names = [*range(6), *range(5), "0.1"]
+    trained.expr.feats_train.columns = names
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    columns = bundle["feature_schema"]["columns"]
+    assert columns[:6] == ["0", "1", "2", "3", "4", "5"]
+    assert columns[6:] == ["0.2", "1.1", "2.1", "3.1", "4.1", "0.1"]
+
+    feats = trained.held_out.set_axis(names, axis=1)
+    expected = trained.native()
+    _assert_same(predict_onnx(feats, bundle), expected)
+    # with the names of the bundle, the order does not matter
+    feats = trained.held_out.set_axis(columns, axis=1)[columns[::-1]]
+    _assert_same(predict_onnx(feats, bundle), expected)
+
+
+def test_model_trained_on_a_gpu(tmp_path):
+    """The saved run manager has its own configuration with device = cuda."""
+    trained = Trained(tmp_path / "root", "mlp")
+    config = configparser.ConfigParser()
+    config.read_dict(trained.context.config)
+    config["MODEL"]["device"] = "cuda"
+    context = SimpleNamespace(config=config)
+
+    def get_best_model():
+        assert config["MODEL"]["device"] == "cpu"
+        return trained.model
+
+    trained.expr.runmgr = SimpleNamespace(
+        context=context, get_best_model=get_best_model
+    )
+    trained.export(tmp_path / "bundle")
+
+
+def test_labels_with_umlauts(tmp_path, monkeypatch):
+    """The files are UTF-8, whatever the default encoding of the system is."""
+    import builtins
+
+    trained = Trained(tmp_path / "root", "svm")
+    trained.encoder.classes_ = np.array(["fröhlich", "traurig", "wütend"])
+    trained.context.labels = ["wütend", "fröhlich", "traurig"]
+    open_file = builtins.open
+
+    def open_ascii(file, mode="r", *args, **kwargs):
+        if "b" not in mode and len(args) < 2:
+            kwargs["encoding"] = kwargs.get("encoding") or "ascii"
+        return open_file(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", open_ascii)
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    assert "wütend" in bundle["config"]["DATA"]["labels"]
+    assert "wütend" in set(predict_onnx(trained.held_out, bundle).predicted)
 
 
 class TestLoadRefused:
@@ -491,6 +718,43 @@ class TestLoadRefused:
     def test_other_number_of_classes(self, damaged):
         assert "describes 2" in damaged(lambda manifest, _: manifest["classes"].pop())
 
+    def test_unknown_prediction_source(self, damaged):
+        def change(manifest, _):
+            manifest["prediction"]["source"] = "vote"
+
+        assert "source: vote" in damaged(change)
+
+    def test_label_output_not_declared(self, damaged):
+        def change(manifest, _):
+            manifest["onnx"]["outputs"].pop()
+
+        assert "expected the outputs" in damaged(change)
+
+    def test_argmax_with_label_output(self, damaged):
+        def change(manifest, _):
+            manifest["onnx"]["outputs"].pop()
+            manifest["prediction"] = {"source": "argmax", "output": "probabilities"}
+
+        assert "other outputs" in damaged(change)
+
+    def test_prediction_from_other_output(self, damaged):
+        def change(manifest, _):
+            manifest["prediction"]["output"] = "probabilities"
+
+        assert "does not use the output label" in damaged(change)
+
+    def test_type_of_label(self, damaged):
+        def change(manifest, _):
+            manifest["onnx"]["outputs"][1]["dtype"] = "float32"
+
+        assert "output of the graph" in damaged(change)
+
+    def test_repeated_class_id(self, damaged):
+        def change(manifest, _):
+            manifest["classes"][1]["id"] = 0
+
+        assert "class ids are not unique" in damaged(change)
+
     def test_external_preprocessing(self, damaged):
         def change(manifest, _):
             manifest["preprocessing"]["external"] = ["whitening"]
@@ -503,6 +767,14 @@ class TestLoadRefused:
         with pytest.raises(SystemExit):
             _load_bundle(str(tmp_path))
         assert "invalid ONNX bundle" in capsys.readouterr().err
+
+
+def test_unknown_class_id(svm_bundle):
+    trained, bundle_dir = svm_bundle
+    bundle = _load_bundle(bundle_dir)
+    bundle["manifest"]["classes"][0]["id"] = 7
+    with pytest.raises(BundleError, match="unknown classes: {0}"):
+        predict_onnx(trained.held_out, bundle)
 
 
 class TestFeaturesRefused:
@@ -544,6 +816,49 @@ def test_export_of_bare_model(tmp_path, name):
     if trained.classification:
         native = native.drop(columns="predicted")
     np.testing.assert_allclose(output, native.to_numpy(float), rtol=1e-4, atol=1e-5)
+
+
+def test_export_of_bare_gmm(tmp_path):
+    """The GMM of nkululeko is a cluster model, no scikit-learn classifier."""
+    import onnxruntime
+    from sklearn.mixture import GaussianMixture
+
+    trained = Trained(tmp_path / "root", "svm")
+    feats = trained._prepare(trained.held_out)
+    trained.model.clf = GaussianMixture(2, random_state=0).fit(feats)
+    path = tmp_path / "model.onnx"
+    trained.model.export_onnx(str(path))
+    session = onnxruntime.InferenceSession(
+        str(path), providers=["CPUExecutionProvider"]
+    )
+    outputs = session.run(None, {"input": feats.to_numpy(np.float32)})
+    clusters = trained.model.clf.predict(feats)
+    np.testing.assert_array_equal(outputs[0].ravel(), clusters)
+
+
+def test_torch_without_dynamo_exporter(tmp_path, monkeypatch):
+    """The exporter has no argument dynamo in older versions of torch."""
+    torch = pytest.importorskip("torch")
+    export = torch.onnx.export
+
+    def older_export(
+        model, args, f, *, opset_version, input_names, output_names, dynamic_axes
+    ):
+        export(
+            model,
+            args,
+            f,
+            dynamo=False,
+            opset_version=opset_version,
+            input_names=input_names,
+            output_names=output_names,
+            dynamic_axes=dynamic_axes,
+        )
+
+    monkeypatch.setattr(torch.onnx, "export", older_export)
+    trained = Trained(tmp_path / "root", "mlp")
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    _assert_same(predict_onnx(trained.held_out, bundle), trained.native())
 
 
 def _write_tones(path):
@@ -613,4 +928,17 @@ save = True
     actual = infer_from_bundle(onnx_dir, files=files)
     expected = infer_from_bundle(native_dir, files=files)
     assert len(actual) == len(files)
-    _assert_same(actual, expected)
+    _assert_same(actual.drop(columns="predicted"), expected.drop(columns="predicted"))
+
+    # the labels are those of the trained model, not the most probable ones
+    native = _load_bundle(native_dir)
+    context = _setup_context(native)
+    with use_context(context):
+        feats = _extract_features(files, native, Util("infer", context=context))
+    feats = native["scaler"].transform(feats[native["feature_schema"]["columns"]])
+    ids = native["model_clf"].predict(feats)
+    assert list(actual.predicted) == list(
+        native["label_encoder"].inverse_transform(ids)
+    )
+    manifest = _load_bundle(onnx_dir)["manifest"]
+    assert manifest["features"]["sampling_rate"] == 16000

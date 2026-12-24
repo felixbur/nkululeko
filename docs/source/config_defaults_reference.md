@@ -7,7 +7,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 **⚠ 27 key(s) have inconsistent defaults across call sites:**
 
 * `'DATA'.'no_reuse'`: `'False'` (nkululeko/augment.py:43), `'False'` (nkululeko/experiment.py:162), `False` (nkululeko/explore.py:73), `False` (nkululeko/utils/dataframe.py:314)
-* `'DATA'.'target'`: `'emotion'` (nkululeko/augment.py:89), `'emotion'` (nkululeko/augmenting/resampler.py:100), `'emotion'` (nkululeko/bundle.py:60), `'emotion'` (nkululeko/bundle.py:238), `None` (nkululeko/data/dataset.py:35), `None` (nkululeko/data/dataset_csv.py:103), `None` (nkululeko/experiment.py:124), `'emotion'` (nkululeko/experiment.py:653), `'emotion'` (nkululeko/experiment.py:663), `'emotion'` (nkululeko/experiment.py:673), `'emotion'` (nkululeko/export.py:108), `'emotion'` (nkululeko/feat_extract/feats_analyser.py:26), `'emotion'` (nkululeko/models/model.py:231), `'emotion'` (nkululeko/onnx_bundle.py:259), `'emotion'` (nkululeko/plots.py:31), `'class_label'` (nkululeko/plots.py:993), `'emotion'` (nkululeko/testing_predictor.py:71), `None` (nkululeko/utils/util.py:669)
+* `'DATA'.'target'`: `'emotion'` (nkululeko/augment.py:89), `'emotion'` (nkululeko/augmenting/resampler.py:100), `'emotion'` (nkululeko/bundle.py:60), `'emotion'` (nkululeko/bundle.py:238), `None` (nkululeko/data/dataset.py:35), `None` (nkululeko/data/dataset_csv.py:103), `None` (nkululeko/experiment.py:124), `'emotion'` (nkululeko/experiment.py:653), `'emotion'` (nkululeko/experiment.py:663), `'emotion'` (nkululeko/experiment.py:673), `'emotion'` (nkululeko/export.py:108), `'emotion'` (nkululeko/feat_extract/feats_analyser.py:26), `'emotion'` (nkululeko/models/model.py:231), `'emotion'` (nkululeko/onnx_bundle.py:375), `'emotion'` (nkululeko/plots.py:31), `'class_label'` (nkululeko/plots.py:993), `'emotion'` (nkululeko/testing_predictor.py:71), `None` (nkululeko/utils/util.py:669)
 * `'DATA'.'tests'`: `'False'` (nkululeko/data/dataset.py:915), `False` (nkululeko/nkululeko.py:46), `False` (nkululeko/testing_predictor.py:59)
 * `'DATA'.'type'`: `False` (nkululeko/data/dataset.py:1015), `'dummy'` (nkululeko/data/datasplitter.py:254)
 * `'EXP'.'epochs'`: `1` (nkululeko/modelrunner.py:194), `1` (nkululeko/models/model_tuned.py:66), `'50'` (nkululeko/optimizers/scheduler_factory.py:84)
@@ -31,7 +31,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 * `'MODEL'.'loss'`: `'cross'` (nkululeko/models/model.py:290), `'cross'` (nkululeko/models/model_aasist.py:200), `'bce'` (nkululeko/models/model_adm.py:65), `'mse'` (nkululeko/models/model_lstm_regression.py:33), `'mse'` (nkululeko/models/model_mlp_regression.py:35)
 * `'MODEL'.'measure'`: `'mse'` (nkululeko/models/model_lstm_regression.py:53), `'mse'` (nkululeko/models/model_mlp_regression.py:251), `'uar'` (nkululeko/reporting/reporter.py:84), `'mse'` (nkululeko/reporting/reporter.py:95), `'mse'` (nkululeko/reporting/reporter.py:853), `'uar'` (nkululeko/reporting/run_plotter.py:79), `'uar'` (nkululeko/runmanager.py:204), `'uar'` (nkululeko/utils/util.py:678), `'mse'` (nkululeko/utils/util.py:685)
 * `'MODEL'.'scheduler.gamma'`: `'0.5'` (nkululeko/optimizers/scheduler_factory.py:46), `'0.95'` (nkululeko/optimizers/scheduler_factory.py:54)
-* `'MODEL'.'type'`: `'svm'` (nkululeko/bundle.py:244), `''` (nkululeko/feature_extractor.py:71), `'svm'` (nkululeko/onnx_bundle.py:258), `None` (nkululeko/predict.py:945), `''` (nkululeko/utils/naming.py:416)
+* `'MODEL'.'type'`: `'svm'` (nkululeko/bundle.py:244), `''` (nkululeko/feature_extractor.py:71), `'svm'` (nkululeko/onnx_bundle.py:374), `None` (nkululeko/predict.py:945), `''` (nkululeko/utils/naming.py:416)
 * `'REPORT'.'latex'`: `False` (nkululeko/experiment.py:91), `'nkululeko_latex'` (nkululeko/reporting/latex_writer.py:39)
 
 | Namespace | Key | Default | Source |
@@ -69,7 +69,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'DATA' | 'sample_selection' | `'all'` | nkululeko/experiment.py:359 |
 | 'DATA' | 'size_diff_weight' | `'1'` | nkululeko/data/dataset.py:634 |
 | 'DATA' | 'target' | `'class_label'` / `'emotion'` / `None` | nkululeko/augment.py:89, nkululeko/augmenting/resampler.py:100, nkululeko/bundle.py:60, +15 more |
-| 'DATA' | 'target_divide_by' | `False` | nkululeko/data/datasplitter.py:329, nkululeko/onnx_bundle.py:341 |
+| 'DATA' | 'target_divide_by' | `False` | nkululeko/data/datasplitter.py:329, nkululeko/onnx_bundle.py:460 |
 | 'DATA' | 'tests' | `'False'` / `False` | nkululeko/data/dataset.py:915, nkululeko/nkululeko.py:46, nkululeko/testing_predictor.py:59 |
 | 'DATA' | 'trains' | `False` | nkululeko/utils/naming.py:175 |
 | 'DATA' | 'type' | `'dummy'` / `False` | nkululeko/data/dataset.py:1015, nkululeko/data/datasplitter.py:254 |
@@ -228,7 +228,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'momentum' | `'0.9'` | nkululeko/optimizers/optimizer_factory.py:55 |
 | 'MODEL' | 'n_estimators' | `100` | nkululeko/models/model_xgb.py:30 |
 | 'MODEL' | 'n_jobs' | `'8'` | nkululeko/feat_extract/featureset.py:42, nkululeko/models/model.py:236 |
-| 'MODEL' | 'nan_strategy' | `'zero'` | nkululeko/models/model.py:661, nkululeko/onnx_bundle.py:87 |
+| 'MODEL' | 'nan_strategy' | `'zero'` | nkululeko/models/model.py:661 |
 | 'MODEL' | 'only_test' | `False` | nkululeko/modelrunner.py:186 |
 | 'MODEL' | 'optimizer' | `default_optimizer` | nkululeko/optimizers/optimizer_factory.py:40 |
 | 'MODEL' | 'patience' | `False` | nkululeko/modelrunner.py:199, nkululeko/models/model_tuned.py:158 |
@@ -242,7 +242,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'subsample' | `1.0` | nkululeko/models/model_xgb.py:33 |
 | 'MODEL' | 'threshold' | `'0.5'` | nkululeko/models/model_adm.py:205 |
 | 'MODEL' | 'tuning_params' | `False` | nkululeko/models/model.py:536 |
-| 'MODEL' | 'type' | `''` / `'svm'` / `None` | nkululeko/bundle.py:244, nkululeko/feature_extractor.py:71, nkululeko/onnx_bundle.py:258, +2 more |
+| 'MODEL' | 'type' | `''` / `'svm'` / `None` | nkululeko/bundle.py:244, nkululeko/feature_extractor.py:71, nkululeko/onnx_bundle.py:374, +2 more |
 | 'MODEL' | 'validation_split' | `0.2` | nkululeko/models/model_xgb.py:99 |
 | 'MODEL' | 'warmup_epochs' | `'5'` | nkululeko/optimizers/scheduler_factory.py:86 |
 | 'MODEL' | 'weight_decay' | `'0.01'` | nkululeko/optimizers/optimizer_factory.py:44 |
@@ -284,6 +284,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'SEGMENT' | 'output_audio' | `'False'` | nkululeko/segment.py:322 |
 | 'SEGMENT' | 'result' | `'segmented'` | nkululeko/segment.py:239 |
 | 'SEGMENT' | 'sampling_rate' | `None` | nkululeko/segment.py:69 |
+| <section> | 'nan_strategy' | `'zero'` | nkululeko/onnx_bundle.py:118 |
 | <section> | 'no_reuse' | `False` | nkululeko/utils/dataframe.py:351 |
 | <section> | <force_key> | `False` | nkululeko/utils/dataframe.py:353 |
 | <section> | <key> | `str(default)` | nkululeko/utils/util.py:575 |
