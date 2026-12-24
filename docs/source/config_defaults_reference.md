@@ -133,7 +133,6 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'FEATS' | 'cqcc.sample_rate' | `SAMPLING_RATE` | nkululeko/feat_extract/feats_cqcc.py:97 |
 | 'FEATS' | 'emotion2vec.model' | `_MODEL_MAPPING.get(self.feats_type, 'emotion2vec/emotion2vec_plus_large')` / `model_mapping.get(self.feat_type, 'emotion2vec/emotion2vec_base')` | nkululeko/feat_extract/feats_emotion2vec.py:57, nkululeko/feat_extract/feats_emotion2vec_emotion.py:77 |
 | 'FEATS' | 'fail_threshold' | `str(default)` | nkululeko/feat_extract/featureset.py:93 |
-| 'FEATS' | 'features' | `''` | nkululeko/feat_extract/feats_praat.py:49 |
 | 'FEATS' | 'fft_hop_dur' | `'10'` | nkululeko/feat_extract/feats_spectra.py:31 |
 | 'FEATS' | 'fft_nbands' | `'64'` | nkululeko/feat_extract/feats_spectra.py:29 |
 | 'FEATS' | 'fft_win_dur' | `'25'` | nkululeko/feat_extract/feats_spectra.py:30 |
@@ -173,6 +172,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'FEATS' | 'with_os' | `False` | nkululeko/feat_extract/feats_oxbow.py:79 |
 | 'FEATS' | 'xbow.model' | `'openXBOW'` | nkululeko/feat_extract/feats_oxbow.py:54 |
 | 'FEATS' | <f'{ft}.model'> | `''` | nkululeko/bundle.py:66, nkululeko/bundle.py:117 |
+| 'FEATS' | <key> | `''` | nkululeko/feat_extract/feats_praat.py:50 |
 | 'FINETUNE' | 'balancing' | `False` | nkululeko/models/finetune_config.py:87 |
 | 'FINETUNE' | 'batch_size' | `'8'` | nkululeko/models/finetune_config.py:79 |
 | 'FINETUNE' | 'class_weight' | `False` | nkululeko/models/finetune_config.py:91 |

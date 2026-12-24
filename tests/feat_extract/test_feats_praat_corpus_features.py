@@ -73,6 +73,7 @@ def extract(tmp_path, monkeypatch):
         ({"praat.corpus_features": "True"}, CORPUS_FEATURES),
         ({"features": "['f1_median', 'pF']"}, ["pF"]),
         ({"features": '["ShimmerPCA"]'}, ["ShimmerPCA"]),
+        ({"praat.features": "['pF']"}, ["pF"]),
     ],
 )
 def test_corpus_features(extract, feats, expected):

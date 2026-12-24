@@ -46,13 +46,16 @@ class PraatSet(Featureset):
             self.util.config_val("FEATS", "print_feats", "False").lower() == "true"
         )
         keep = self.util.config_val("FEATS", "praat.corpus_features", "False")
-        listed = str(self.util.config_val("FEATS", "features", ""))
+        listed = [
+            str(self.util.config_val("FEATS", key, ""))
+            for key in ("features", "praat.features")
+        ]
         self.unused_features = []
         if str(keep).strip().lower() != "true":
             self.unused_features = [
                 name
                 for name in feats_praat_core.CORPUS_FEATURES
-                if not re.search(rf"\b{name}\b", listed)
+                if not re.search(rf"\b{name}\b", " ".join(listed))
             ]
 
     def extract(self):
