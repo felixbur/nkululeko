@@ -1751,7 +1751,7 @@ class TestPredictWithModel:
         features = fake_model.predict_sample.call_args.args[0]
         np.testing.assert_array_equal(features, [[3.0, 1.0]])
 
-    @pytest.mark.parametrize("feats_type", ["os", "praat"])
+    @pytest.mark.parametrize("feats_type", ["os", "praat", "voicesauce"])
     def test_sample_columns_are_the_training_columns(
         self, monkeypatch, tmp_path, feats_type
     ):
