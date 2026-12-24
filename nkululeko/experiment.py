@@ -858,11 +858,11 @@ class Experiment:
             self._save_atomic(filename)
         except (TypeError, AttributeError, RuntimeError) as error:
             # Strip the un-picklable inner model(s) from every FeatureExtractor
-            # stored on the experiment. There are typically two: one set in
-            # fill_train_and_tests() and one inside Datasplitter.extract_feats().
-            # Both may hold the same kind of feat_extractor (e.g. an ONNX
-            # InferenceSession from audwav2vec2 / agender), so nulling just
-            # one isn't enough.
+            # stored on the experiment. There are typically several: one set in
+            # fill_train_and_tests(), one inside Datasplitter.extract_feats()
+            # and one per dataset. All may hold the same kind of feat_extractor
+            # (e.g. an ONNX InferenceSession from audwav2vec2 / agender), so
+            # nulling just one isn't enough.
             for fe in self._collect_feature_extractors():
                 inner = getattr(fe, "feat_extractor", None)
                 if inner is None:
@@ -871,8 +871,9 @@ class Experiment:
                     inner.model = None
                 if hasattr(inner, "model_interface"):
                     inner.model_interface = None
-                if hasattr(inner, "model_loaded"):
-                    inner.model_loaded = False
+                for flag in ("model_loaded", "model_initialized"):
+                    if hasattr(inner, flag):
+                        setattr(inner, flag, False)
             try:
                 self._save_atomic(filename)
                 self.util.warn(
@@ -905,19 +906,21 @@ class Experiment:
     def _collect_feature_extractors(self):
         """Return every FeatureExtractor reachable from `self`.
 
-        Currently looks at `self.feature_extractor` and
-        `self.datasplitter.feature_extractor`. Returns an iterable of objects
-        that may have a `feat_extractor` attribute.
+        Looks at `self.feature_extractor`, `self.datasplitter.feature_extractor`
+        and the extractor of each dataset: the datasplitter only keeps the one
+        of the last dataset. Returns an iterable of objects that may have a
+        `feat_extractor` attribute.
         """
-        seen = []
-        fe = getattr(self, "feature_extractor", None)
-        if fe is not None:
-            seen.append(fe)
-        ds = getattr(self, "datasplitter", None)
-        ds_fe = getattr(ds, "feature_extractor", None) if ds is not None else None
-        if ds_fe is not None and ds_fe is not fe:
-            seen.append(ds_fe)
-        return seen
+        datasplitter = getattr(self, "datasplitter", None)
+        holders = [self, datasplitter]
+        for owner in (self, datasplitter):
+            holders.extend(getattr(owner, "datasets", {}).values())
+        found = []
+        for holder in holders:
+            fe = getattr(holder, "feature_extractor", None)
+            if fe is not None and not any(fe is other for other in found):
+                found.append(fe)
+        return found
 
     def save_onnx(self, filename):
         # export the model to onnx
