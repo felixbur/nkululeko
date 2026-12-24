@@ -131,6 +131,7 @@ class CqccSet(Featureset):
             self.extractor.warn_unavailable()
             return pd.DataFrame([{}]).to_numpy()
         feats = self.extractor.extract(signal)
+        self.sample_columns = list(feats)
         return pd.DataFrame([feats]).astype(float).to_numpy()
 
     def _extract_index(self, file_index):

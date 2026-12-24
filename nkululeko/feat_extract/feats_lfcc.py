@@ -142,6 +142,7 @@ class LfccSet(Featureset):
             return pd.DataFrame([{}]).to_numpy()
         signal_tensor = torch.tensor(signal, device=self.device).float()
         feats = self.extractor.extract(signal_tensor)
+        self.sample_columns = list(feats)
         return pd.DataFrame([feats]).astype(float).to_numpy()
 
     def _extract_index(self, file_index):

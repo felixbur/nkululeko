@@ -918,6 +918,31 @@ def _get_fitted_scaler(expr):
     return scaler_feats.scaler
 
 
+def _select_trained_features(features, columns, trained_columns):
+    """Keep the features the model was trained on, in the same order.
+
+    They are fewer than the extracted ones if FEATS.features selects some.
+
+    Args:
+        features (numpy.ndarray): The extracted features of one sample.
+        columns (list): The names of these features, None if they have none.
+        trained_columns (list): The names of the features used in training.
+
+    Raises:
+        ValueError: If features used in training were not extracted.
+    """
+    if not columns or not trained_columns or columns == trained_columns:
+        return features
+    missing = [name for name in trained_columns if name not in columns]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} of the {len(trained_columns)} features used in "
+            f"training were not extracted, e.g. {missing[0]}"
+        )
+    positions = [columns.index(name) for name in trained_columns]
+    return np.asarray(features)[..., positions]
+
+
 def _scale_sample(features, scaler):
     """Scale the features of one sample, keeping their shape and dtype."""
     features = np.asarray(features)
@@ -957,6 +982,9 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
             util.error("--type model requires FEATS.type in --config")
         extractor_name = _first_extractor(feats_type)
         feature_extractor = _get_feature_extractor(extractor_name, util)
+
+    feats_train = getattr(expr, "feats_train", None)
+    trained_columns = [] if feats_train is None else list(feats_train.columns)
 
     is_classification = util.exp_is_classification()
     scale_feats = util.config_val("FEATS", "scale", False)
@@ -1002,6 +1030,9 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
                 result_dict = model.predict_sample(signal)
             else:
                 features = feature_extractor.extract_sample(signal, sr)
+                features = _select_trained_features(
+                    features, feature_extractor.sample_columns, trained_columns
+                )
                 if scaler is not None:
                     features = _scale_sample(features, scaler)
                 elif scale_feats:
