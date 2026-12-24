@@ -51,21 +51,33 @@ def _get_scaler_obj(expr):
     return getattr(scaler_feats, "scaler", None)
 
 
+def _feature_settings(util, feats_type):
+    """Collect the [FEATS] options needed to extract the same features again.
+
+    These are set, level and pooling, and the options of the used feature
+    types, e.g. wavlm.layer for wavlm-base.
+    """
+    prefixes = {ft.split("-")[0] for ft in feats_type}
+    if "audmodel" in prefixes:
+        # the audmodel extractor reads wav2vec2.layer
+        prefixes.add("wav2vec2")
+    settings = {}
+    if "os" in prefixes:
+        settings["set"] = util.config_val("FEATS", "set", "eGeMAPSv02")
+        settings["level"] = util.config_val("FEATS", "level", "functionals")
+    for key, value in util.config["FEATS"].items():
+        prefix, dot, _ = key.partition(".")
+        if key in ("set", "level", "pooling") or (dot and prefix in prefixes):
+            settings[key] = value
+    return settings
+
+
 def _build_manifest(expr, util, labels, feats_type, scale_type, model_type):
     """Build the manifest.json content as a dictionary."""
     target = util.config_val("DATA", "target", "emotion")
     is_classification = util.exp_is_classification()
 
-    features_info = {"type": feats_type}
-    # Add feature-specific config entries
-    for ft in feats_type:
-        if ft == "os":
-            os_set = util.config_val("FEATS", "os.set", "eGeMAPSv02")
-            features_info["os.set"] = os_set
-        if ft in ("bert", "hubert", "wav2vec2", "wavlm"):
-            model_name = util.config_val("FEATS", f"{ft}.model", "")
-            if model_name:
-                features_info[f"{ft}.model"] = model_name
+    features_info = {"type": feats_type, **_feature_settings(util, feats_type)}
     if scale_type:
         features_info["scale"] = scale_type
 
@@ -102,21 +114,14 @@ def _build_inference_ini(util, feats_type, scale_type, model_type, labels, targe
     if language:
         config["EXP"]["language"] = language
 
-    # DATA section - only target and labels
+    # DATA section - only target and labels. For regression, labels are the
+    # target values of the training data and don't belong in a bundle
     config["DATA"] = {"target": target}
-    if labels is not None:
+    if labels is not None and util.exp_is_classification():
         config["DATA"]["labels"] = str(list(labels))
 
     # FEATS section
-    config["FEATS"] = {"type": str(feats_type)}
-    for ft in feats_type:
-        if ft == "os":
-            os_set = util.config_val("FEATS", "os.set", "eGeMAPSv02")
-            config["FEATS"]["os.set"] = os_set
-        if ft in ("bert", "hubert", "wav2vec2", "wavlm"):
-            model_name = util.config_val("FEATS", f"{ft}.model", "")
-            if model_name:
-                config["FEATS"][f"{ft}.model"] = model_name
+    config["FEATS"] = {"type": str(feats_type), **_feature_settings(util, feats_type)}
     if scale_type:
         config["FEATS"]["scale"] = scale_type
 
@@ -313,6 +318,13 @@ def export_bundle(config_file, output_dir=None):
     with open(dest_manifest, "w") as f:
         json.dump(manifest, f, indent=2)
     util.debug(f"  manifest -> {dest_manifest}")
+
+    for key, value in _feature_settings(util, feats_type).items():
+        if key.endswith(".model") and os.path.exists(os.path.expanduser(value)):
+            util.warn(
+                f"[FEATS] {key} = {value} is a local path. It is written to the "
+                "bundle, and infer only works where this path exists."
+            )
 
     # 6. Inference config
     inference_config = _build_inference_ini(
