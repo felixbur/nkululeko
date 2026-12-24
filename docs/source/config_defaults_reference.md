@@ -25,7 +25,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 * `'MODEL'.'C_val'`: `'1.0'` (nkululeko/feat_extract/feats_analyser.py:256), `'1.0'` (nkululeko/feat_extract/feats_analyser.py:327), `'1'` (nkululeko/models/model_svm.py:16), `'0.001'` (nkululeko/models/model_svr.py:16)
 * `'MODEL'.'adm.branches'`: `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:140), `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:582), `'time,spectral,phase'` (nkululeko/utils/naming.py:223)
 * `'MODEL'.'batch_size'`: `32` (nkululeko/models/model_adm.py:195), `8` (nkululeko/models/model_cnn.py:71), `8` (nkululeko/models/model_mlp.py:73), `8` (nkululeko/models/model_mlp_regression.py:83)
-* `'MODEL'.'class_weight'`: `False` (nkululeko/models/model.py:377), `False` (nkululeko/models/model.py:436), `False` (nkululeko/models/model.py:530), `'False'` (nkululeko/models/model.py:554), `False` (nkululeko/models/model.py:569), `False` (nkululeko/models/model_aasist.py:207), `'auto'` (nkululeko/models/model_adm.py:93), `False` (nkululeko/models/model_xgb.py:137)
+* `'MODEL'.'class_weight'`: `False` (nkululeko/models/model.py:378), `False` (nkululeko/models/model.py:438), `False` (nkululeko/models/model.py:568), `'False'` (nkululeko/models/model.py:577), `False` (nkululeko/models/model.py:584), `False` (nkululeko/models/model_aasist.py:207), `'auto'` (nkululeko/models/model_adm.py:93), `False` (nkululeko/models/model_xgb.py:143)
 * `'MODEL'.'device'`: `'cpu'` (nkululeko/augmenting/augmenter_silero.py:37), `'cpu'` (nkululeko/autopredict/ap_sid.py:31), `device` (nkululeko/autopredict/ap_text.py:28), `cuda` (nkululeko/feat_extract/feats_agender.py:38), `cuda` (nkululeko/feat_extract/feats_agender_agender.py:36), `cuda` (nkululeko/feat_extract/feats_ast.py:19), `cuda` (nkululeko/feat_extract/feats_auddim.py:34), `cuda` (nkululeko/feat_extract/feats_audmodel.py:136), `cuda` (nkululeko/feat_extract/feats_audwav2vec2.py:38), `cuda` (nkululeko/feat_extract/feats_bert.py:22), `'cpu'` (nkululeko/feat_extract/feats_clap.py:17), `cuda` (nkululeko/feat_extract/feats_emotion2vec.py:32), `cuda` (nkululeko/feat_extract/feats_emotion2vec_emotion.py:63), `cuda` (nkululeko/feat_extract/feats_hubert.py:31), `cuda` (nkululeko/feat_extract/feats_lfcc.py:95), `'cpu'` (nkululeko/feat_extract/feats_mos.py:40), `cuda` (nkululeko/feat_extract/feats_spkrec.py:29), `cuda` (nkululeko/feat_extract/feats_sptk.py:39), `cuda` (nkululeko/feat_extract/feats_squim.py:36), `cuda` (nkululeko/feat_extract/feats_textclassifier.py:23), `cuda` (nkululeko/feat_extract/feats_wav2vec2.py:34), `cuda` (nkululeko/feat_extract/feats_wavlm.py:31), `cuda` (nkululeko/feat_extract/feats_whisper.py:19), `False` (nkululeko/models/aasist_config.py:48), `cuda` (nkululeko/models/model_adm.py:62), `cuda` (nkululeko/models/model_adm.py:546), `'cpu'` (nkululeko/models/model_cnn.py:49), `cuda` (nkululeko/models/model_cnn.py:265), `cuda` (nkululeko/models/model_cnn.py:279), `cuda` (nkululeko/models/model_mlp.py:45), `cuda` (nkululeko/models/model_mlp.py:274), `cuda` (nkululeko/models/model_mlp.py:296), `cuda` (nkululeko/models/model_mlp_regression.py:56), `'cpu'` (nkululeko/models/model_mlp_regression.py:272), `'cpu'` (nkululeko/models/model_mlp_regression.py:292), `False` (nkululeko/models/rnn_config.py:50), `'cpu'` (nkululeko/segmenting/seg_pyannote.py:38)
 * `'MODEL'.'learning_rate'`: `0.3` (nkululeko/models/model_xgb.py:32), `str(default_lr)` (nkululeko/optimizers/optimizer_factory.py:39)
 * `'MODEL'.'loss'`: `'cross'` (nkululeko/models/model.py:289), `'cross'` (nkululeko/models/model_aasist.py:200), `'bce'` (nkululeko/models/model_adm.py:65), `'mse'` (nkululeko/models/model_lstm_regression.py:33), `'mse'` (nkululeko/models/model_mlp_regression.py:35)
@@ -86,7 +86,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'EXP' | 'sample_selection' | `'all'` / `'train'` | nkululeko/data/datasplitter.py:39, nkululeko/experiment.py:508, nkululeko/experiment.py:529, +5 more |
 | 'EXP' | 'save' | `True` | nkululeko/experiment.py:742, nkululeko/modelrunner.py:190 |
 | 'EXP' | 'save_test' | `False` | nkululeko/experiment.py:752 |
-| 'EXP' | 'traindevtest' | `'False'` | nkululeko/experiment.py:55, nkululeko/models/model_xgb.py:74, nkululeko/runmanager.py:61 |
+| 'EXP' | 'traindevtest' | `'False'` | nkululeko/experiment.py:55, nkululeko/models/model_xgb.py:80, nkululeko/runmanager.py:61 |
 | 'EXP' | 'type' | `'classification'` / `None` | nkululeko/data/dataset.py:188, nkululeko/utils/util.py:300 |
 | 'EXPL' | 'dist_type' | `'hist'` / `'kde'` | nkululeko/plots.py:201, nkululeko/plots.py:521 |
 | 'EXPL' | 'feature_distributions' | `'False'` | nkululeko/experiment.py:527, nkululeko/explore.py:152 |
@@ -199,7 +199,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'adm.fusion' | `'weighted'` | nkululeko/models/model_adm.py:134, nkululeko/models/model_adm.py:577 |
 | 'MODEL' | 'adm.hidden_dim' | `'256'` | nkululeko/models/model_adm.py:136, nkululeko/models/model_adm.py:579 |
 | 'MODEL' | 'batch_size' | `32` / `8` | nkululeko/models/model_adm.py:195, nkululeko/models/model_cnn.py:71, nkululeko/models/model_mlp.py:73, +1 more |
-| 'MODEL' | 'class_weight' | `'False'` / `'auto'` / `False` | nkululeko/models/model.py:377, nkululeko/models/model.py:436, nkululeko/models/model.py:530, +5 more |
+| 'MODEL' | 'class_weight' | `'False'` / `'auto'` / `False` | nkululeko/models/model.py:378, nkululeko/models/model.py:438, nkululeko/models/model.py:568, +5 more |
 | 'MODEL' | 'dann_columns' | `False` | nkululeko/modelrunner.py:353, nkululeko/utils/naming.py:233 |
 | 'MODEL' | 'dann_lambda' | `'1.0'` | nkululeko/utils/naming.py:253 |
 | 'MODEL' | 'dann_reverse' | `True` | nkululeko/models/domain_adversarial.py:113, nkululeko/utils/naming.py:370 |
@@ -228,7 +228,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'momentum' | `'0.9'` | nkululeko/optimizers/optimizer_factory.py:55 |
 | 'MODEL' | 'n_estimators' | `100` | nkululeko/models/model_xgb.py:30 |
 | 'MODEL' | 'n_jobs' | `'8'` | nkululeko/feat_extract/featureset.py:42, nkululeko/models/model.py:235 |
-| 'MODEL' | 'nan_strategy' | `'zero'` | nkululeko/models/model.py:660 |
+| 'MODEL' | 'nan_strategy' | `'zero'` | nkululeko/models/model.py:675 |
 | 'MODEL' | 'only_test' | `False` | nkululeko/modelrunner.py:186 |
 | 'MODEL' | 'optimizer' | `default_optimizer` | nkululeko/optimizers/optimizer_factory.py:40 |
 | 'MODEL' | 'patience' | `False` | nkululeko/modelrunner.py:199, nkululeko/models/model_tuned.py:158 |
@@ -241,9 +241,9 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'scheduler.step_size' | `'10'` | nkululeko/optimizers/scheduler_factory.py:45 |
 | 'MODEL' | 'subsample' | `1.0` | nkululeko/models/model_xgb.py:33 |
 | 'MODEL' | 'threshold' | `'0.5'` | nkululeko/models/model_adm.py:205 |
-| 'MODEL' | 'tuning_params' | `False` | nkululeko/models/model.py:535 |
+| 'MODEL' | 'tuning_params' | `False` | nkululeko/models/model.py:513 |
 | 'MODEL' | 'type' | `''` / `'svm'` / `None` | nkululeko/bundle.py:224, nkululeko/feature_extractor.py:71, nkululeko/predict.py:945, +1 more |
-| 'MODEL' | 'validation_split' | `0.2` | nkululeko/models/model_xgb.py:99 |
+| 'MODEL' | 'validation_split' | `0.2` | nkululeko/models/model_xgb.py:105 |
 | 'MODEL' | 'warmup_epochs' | `'5'` | nkululeko/optimizers/scheduler_factory.py:86 |
 | 'MODEL' | 'weight_decay' | `'0.01'` | nkululeko/optimizers/optimizer_factory.py:44 |
 | 'PLOT' | 'anim_progression' | `0` | nkululeko/runmanager.py:132 |
