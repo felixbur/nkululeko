@@ -186,7 +186,7 @@ Recognized prefixes / names: `wav2vec2*`, `hubert*`, `wavlm*`, `whisper*`,
 `emotion2vec_emotion*` classification-output variant), `voicesauce`,
 `opensmile`/`gemaps`/`compare`, `clap*`, `spkrec*` /
 `xvect*` / `ecapa*`, `trill*`, `praat*`, `audmodel*`, `agender*`, `squim*` /
-`pesq*` / `sdr*`, `mos*`, `snr*`.
+`pesq*` / `sdr*`, `mos*`, `snr*`, `sptk*`, `lfcc*`, `cqcc*`.
 
 > **Note on overlapping names.** `mos` and `snr` are both autopredict targets
 > *and* feature extractors. They resolve to the autopredict path. If you need
