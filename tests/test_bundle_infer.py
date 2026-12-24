@@ -221,14 +221,16 @@ class TestLoadBundle:
             json.dump(schema, f)
 
         config = configparser.ConfigParser()
-        config["DATA"] = {"target": "emotion"}
+        labels = ["fr\u00f6hlich", "\u559c\u3073"]
+        config["DATA"] = {"target": "emotion", "labels": str(labels)}
         config["FEATS"] = {"type": "['os']", "scale": "standard"}
         config["MODEL"] = {"type": "svm"}
-        with open(tmp_path / "inference.ini", "w") as f:
+        with open(tmp_path / "inference.ini", "w", encoding="utf-8") as f:
             config.write(f)
 
         bundle = _load_bundle(str(tmp_path))
         assert bundle["manifest"]["task"] == "classification"
+        assert bundle["config"]["DATA"]["labels"] == str(labels)
         assert bundle["model_clf"] is not None
         assert bundle["label_encoder"] is not None
         assert bundle["feature_schema"]["num_features"] == 2

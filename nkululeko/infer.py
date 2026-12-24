@@ -117,7 +117,7 @@ def _load_bundle(bundle_dir):
     if not os.path.isfile(ini_path):
         _fail(f"bundle integrity error: inference config not found: {ini_path}")
     config = configparser.ConfigParser()
-    if not config.read(ini_path):
+    if not config.read(ini_path, encoding="utf-8"):
         _fail(f"could not read bundle inference config: {ini_path}")
 
     # Load model

@@ -319,7 +319,7 @@ def export_bundle(config_file, output_dir=None):
         util, feats_type, scale_type, model_type, labels, target
     )
     dest_ini = os.path.join(output_dir, "inference.ini")
-    with open(dest_ini, "w") as f:
+    with open(dest_ini, "w", encoding="utf-8") as f:
         inference_config.write(f)
     util.debug(f"  inference.ini -> {dest_ini}")
 
@@ -327,7 +327,7 @@ def export_bundle(config_file, output_dir=None):
     expr_name = getattr(expr, "name", "nkululeko_model")
     readme = _build_readme(manifest, expr_name)
     dest_readme = os.path.join(output_dir, "README.md")
-    with open(dest_readme, "w") as f:
+    with open(dest_readme, "w", encoding="utf-8") as f:
         f.write(readme)
     util.debug(f"  README.md -> {dest_readme}")
 
