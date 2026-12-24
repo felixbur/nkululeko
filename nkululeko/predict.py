@@ -1030,9 +1030,8 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
                 result_dict = model.predict_sample(signal)
             else:
                 features = feature_extractor.extract_sample(signal, sr)
-                features = _select_trained_features(
-                    features, feature_extractor.sample_columns, trained_columns
-                )
+                columns = getattr(feature_extractor, "sample_columns", None)
+                features = _select_trained_features(features, columns, trained_columns)
                 if scaler is not None:
                     features = _scale_sample(features, scaler)
                 elif scale_feats:
