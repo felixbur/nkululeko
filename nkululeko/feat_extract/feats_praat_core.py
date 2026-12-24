@@ -370,7 +370,8 @@ def run_pca(df):
         "apq11Shimmer",
         "ddaShimmer",
     ]
-    x = df.loc[:, measures].values
+    # a copy: missing values are replaced below
+    x = df.loc[:, measures].to_numpy(copy=True)
     # f = open('x.pickle', 'wb')
     # pickle.dump(x, f)
     # f.close()

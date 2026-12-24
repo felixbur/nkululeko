@@ -56,7 +56,7 @@ class PraatSet(Featureset):
         fd, tmp_audio_name = tempfile.mkstemp(suffix=".wav")
         os.close(fd)
         try:
-            audiofile.write(tmp_audio_name, signal, sr)
+            audiofile.write(tmp_audio_name, signal, sr, bit_depth=32)
             df = pd.DataFrame(index=[tmp_audio_name])
             index = audformat.utils.to_segmented_index(df.index, allow_nat=False)
             df = feats_praat_core.compute_features(index)

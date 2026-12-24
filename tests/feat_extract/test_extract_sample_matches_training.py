@@ -45,7 +45,7 @@ def _write(path, sampling_rate, stereo=False):
     signal = to_mono(signal, original_rate, sampling_rate)
     if stereo:
         signal = np.vstack([signal, 0.5 * signal])
-    audiofile.write(str(path), signal, sampling_rate)
+    audiofile.write(str(path), signal, sampling_rate, bit_depth=32)
     return str(path)
 
 
@@ -76,7 +76,7 @@ def test_same_features(tmp_path, monkeypatch, context, name, sampling_rate, ster
     features = np.asarray(extractor.extract_sample(signal, sr))
 
     assert features.size == expected.shape[1] > 1
-    np.testing.assert_allclose(features.ravel(), expected.to_numpy()[0], rtol=1e-4)
+    np.testing.assert_allclose(features.ravel(), expected.to_numpy()[0], rtol=1e-5)
     # no temporary files are left behind
     assert os.listdir(folder) == []
 
@@ -103,6 +103,16 @@ def test_read_audio_resamples_a_segment(tmp_path):
 def test_to_mono_keeps_a_matching_signal():
     signal = np.arange(5, dtype=np.float32)
     np.testing.assert_array_equal(to_mono(signal, 16000, 16000), signal[None, :])
+
+
+def test_praat_sample_without_voice(context):
+    """Files without jitter and shimmer values also get features."""
+    pytest.importorskip("parselmouth")
+    extractor = _get_feature_extractor("praat", Util("test", context=context))
+    noise = np.random.default_rng(0).normal(0, 1e-4, (1, 8000)).astype(np.float32)
+    features = extractor.extract_sample(noise, 16000)
+    assert features.shape == (1, 45)
+    assert np.isfinite(features).all()
 
 
 def test_praat_uses_a_file_of_its_own_for_each_sample(monkeypatch, context):
