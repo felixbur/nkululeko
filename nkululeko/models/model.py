@@ -365,6 +365,16 @@ class Model(ContextAware):
         name = f"{self.util.get_exp_name(only_train=True)}_{self.run}_{self.epoch:03d}.model"
         self.store_path = dir + name
 
+    def _fit_fold(self, feats, labels, **fit_params):
+        """Train the model on the training data of one cross-validation fold."""
+        if self.util.config_val("MODEL", "class_weight", False):
+            fit_params["sample_weight"] = (
+                sklearn.utils.class_weight.compute_sample_weight(
+                    class_weight="balanced", y=labels
+                )
+            )
+        self.clf.fit(feats, labels, **fit_params)
+
     def _x_fold_cross(self):
         # ignore train and test sets and do a x-fold-cross  evaluation
         self.util.debug(
@@ -375,7 +385,6 @@ class Model(ContextAware):
         annos = pd.concat([self.df_train, self.df_test])
         targets = annos[self.target]
         _skf = StratifiedKFold(n_splits=int(self.xfoldx))
-        class_weight = self.util.config_val("MODEL", "class_weight", False)
         truths, preds, results = [], [], []
         g_index = 0
         # leave-one-speaker loop
@@ -384,17 +393,11 @@ class Model(ContextAware):
             targets,
         ):
             train_x = feats.iloc[train_index].to_numpy()
-            train_y = targets[train_index]
+            train_y = targets.iloc[train_index]
             with parallel_backend("threading", n_jobs=self.n_jobs):
-                if class_weight:
-                    sample_weight = sklearn.utils.class_weight.compute_sample_weight(
-                        class_weight="balanced", y=train_y
-                    )
-                    self.clf.fit(train_x, train_y, sample_weight=sample_weight)
-                else:
-                    self.clf.fit(train_x, train_y)
+                self._fit_fold(train_x, train_y)
             truth_x = feats.iloc[test_index].to_numpy()
-            truth_y = targets[test_index]
+            truth_y = targets.iloc[test_index]
             predict_y = self.clf.predict(truth_x)
             report = Reporter(
                 truth_y.astype(float),
@@ -435,7 +438,6 @@ class Model(ContextAware):
         annos = pd.concat([self.df_train, self.df_test])
         targets = annos[self.target]
         _logo = LeaveOneGroupOut()
-        class_weight = self.util.config_val("MODEL", "class_weight", False)
         truths, preds, results = [], [], []
         # get unique list of speakers
         speakers = annos["speaker"].unique()
@@ -466,13 +468,7 @@ class Model(ContextAware):
             train_x = feats.iloc[train_index].to_numpy()
             train_y = targets.iloc[train_index]
             with parallel_backend("threading", n_jobs=self.n_jobs):
-                if class_weight:
-                    sample_weight = sklearn.utils.class_weight.compute_sample_weight(
-                        class_weight="balanced", y=train_y
-                    )
-                    self.clf.fit(train_x, train_y, sample_weight=sample_weight)
-                else:
-                    self.clf.fit(train_x, train_y)
+                self._fit_fold(train_x, train_y)
 
             truth_x = feats.iloc[test_index].to_numpy()
             truth_y = targets.iloc[test_index]

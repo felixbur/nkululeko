@@ -532,12 +532,12 @@ Model and training specifications. In general, default values should work for cl
   * possible values: linear, poly, rbf, sigmoid
 * **K_val**: number of neighbors for KNN
   * K_val = 5
-* **weights**: weight function for KNN
+* **weights**: weight function for KNN, also as *KNN_weights*
   * weights = uniform  
   * possible values: uniform, distance
-* **n_estimators**: number of trees for tree-based models (XGBoost, Random Forest)
+* **n_estimators**: number of trees for XGBoost (xgb and xgr)
   * n_estimators = 100
-* **max_depth**: maximum depth of trees
+* **max_depth**: maximum depth of trees for XGBoost
   * max_depth = 6
 * **subsample**: subsample ratio for XGBoost
   * subsample = 1.0
