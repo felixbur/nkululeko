@@ -9,6 +9,31 @@ from xgboost import XGBClassifier
 from nkululeko.models.model import Model
 
 
+def get_xgb_params(util, tuned=()):
+    """Read the parameters that XGBoost classifiers and regressors share.
+
+    Args:
+        util (Util): Helper bound to the experiment's configuration.
+        tuned (list): Names of parameters to leave out, because they have a
+            list of values, see Model._tune().
+
+    Returns:
+        dict: Arguments for the XGBoost model.
+    """
+    options = {
+        "n_estimators": (int, util.config_val("MODEL", "n_estimators", 100)),
+        "max_depth": (int, util.config_val("MODEL", "max_depth", 6)),
+        "learning_rate": (float, util.config_val("MODEL", "learning_rate", 0.3)),
+        "subsample": (float, util.config_val("MODEL", "subsample", 1.0)),
+        "colsample_bytree": (float, util.config_val("MODEL", "colsample_bytree", 1.0)),
+    }
+    return {
+        name: convert(value)
+        for name, (convert, value) in options.items()
+        if name not in tuned
+    }
+
+
 class XGB_model(Model):
     """An XGBoost model with early stopping support"""
 
@@ -18,24 +43,13 @@ class XGB_model(Model):
         self.is_classifier = True
 
         # Configure XGBoost parameters
-        xgb_params = {}
+        xgb_params = get_xgb_params(self.util, self._tuning_params())
 
         # Get early stopping configuration
         self.early_stopping_rounds = self.util.config_val(
             "MODEL", "early_stopping_rounds", False
         )
         self.eval_metric = self.util.config_val("MODEL", "eval_metric", "logloss")
-
-        # Set up other XGBoost parameters that can be configured
-        n_estimators = self.util.config_val("MODEL", "n_estimators", 100)
-        max_depth = self.util.config_val("MODEL", "max_depth", 6)
-        learning_rate = self.util.config_val("MODEL", "learning_rate", 0.3)
-        subsample = self.util.config_val("MODEL", "subsample", 1.0)
-
-        xgb_params["n_estimators"] = int(n_estimators)
-        xgb_params["max_depth"] = int(max_depth)
-        xgb_params["learning_rate"] = float(learning_rate)
-        xgb_params["subsample"] = float(subsample)
 
         # Set random state for reproducibility
         xgb_params["random_state"] = 42
@@ -47,6 +61,35 @@ class XGB_model(Model):
 
         # Initialize classifier with parameters
         self.clf = XGBClassifier(**xgb_params)
+
+    def _split_validation(self, feats, labels):
+        """Take a part of the training data as validation data for early stopping.
+
+        Returns:
+            tuple: The remaining features and labels, and the arguments for fit().
+        """
+        # Get validation split ratio (default 0.2 = 20% of training data)
+        val_split = float(self.util.config_val("MODEL", "validation_split", 0.2))
+        feats_train, feats_val, labels_train, labels_val = train_test_split(
+            feats, labels, test_size=val_split, random_state=42, stratify=labels
+        )
+        self.util.debug(
+            "Training XGBoost with early stopping (using validation split):"
+        )
+        self.util.debug(f"  - early_stopping_rounds: {self.early_stopping_rounds}")
+        self.util.debug(f"  - eval_metric: {self.eval_metric}")
+        self.util.debug(f"  - validation_split: {val_split}")
+        self.util.debug(f"  - training set size: {feats_train.shape[0]}")
+        self.util.debug(f"  - validation set size: {feats_val.shape[0]}")
+        eval_set = [(feats_train, labels_train), (feats_val, labels_val)]
+        return feats_train, labels_train, {"eval_set": eval_set, "verbose": True}
+
+    def _fit_fold(self, feats, labels, **fit_params):
+        """Train on one cross-validation fold, with optional early stopping."""
+        if self.early_stopping_rounds:
+            # not the test part of the fold, that would make the result too good
+            feats, labels, fit_params = self._split_validation(feats, labels)
+        super()._fit_fold(feats, labels, **fit_params)
 
     def train(self):
         """Train the XGBoost model with optional early stopping."""
@@ -94,44 +137,7 @@ class XGB_model(Model):
                 self.util.debug(f"  - validation set size: {feats_dev.shape[0]}")
             else:
                 # For train/test split only: use a portion of training data for validation
-                # Get validation split ratio (default 0.2 = 20% of training data)
-                val_split = float(
-                    self.util.config_val("MODEL", "validation_split", 0.2)
-                )
-
-                # Split training data into train and validation
-                feats_train_split, feats_val, labels_train_split, labels_val = (
-                    train_test_split(
-                        feats,
-                        labels,
-                        test_size=val_split,
-                        random_state=42,
-                        stratify=labels,
-                    )
-                )
-
-                # Set up early stopping with validation split
-                eval_set = [
-                    (feats_train_split, labels_train_split),
-                    (feats_val, labels_val),
-                ]
-                fit_params["eval_set"] = eval_set
-                fit_params["verbose"] = True
-
-                # Use the split training data for actual training
-                feats = feats_train_split
-                labels = labels_train_split
-
-                self.util.debug(
-                    "Training XGBoost with early stopping (using validation split):"
-                )
-                self.util.debug(
-                    f"  - early_stopping_rounds: {self.early_stopping_rounds}"
-                )
-                self.util.debug(f"  - eval_metric: {self.eval_metric}")
-                self.util.debug(f"  - validation_split: {val_split}")
-                self.util.debug(f"  - training set size: {feats_train_split.shape[0]}")
-                self.util.debug(f"  - validation set size: {feats_val.shape[0]}")
+                feats, labels, fit_params = self._split_validation(feats, labels)
 
         # Handle class weights if configured
         class_weight = self.util.config_val("MODEL", "class_weight", False)
@@ -141,13 +147,17 @@ class XGB_model(Model):
             fit_params["sample_weight"] = classes_weights
 
         # Train the model
-        self.clf.fit(feats, labels, **fit_params)
+        if self._tuning_params():
+            self._tune(feats, labels, **fit_params)
+        else:
+            self.clf.fit(feats, labels, **fit_params)
 
         # Log information about the trained model
-        if hasattr(self.clf, "best_iteration"):
-            self.util.debug(f"Best iteration: {self.clf.best_iteration}")
-        if hasattr(self.clf, "best_score"):
-            self.util.debug(f"Best score: {self.clf.best_score}")
+        trained = getattr(self.clf, "best_estimator_", self.clf)
+        if hasattr(trained, "best_iteration"):
+            self.util.debug(f"Best iteration: {trained.best_iteration}")
+        if hasattr(trained, "best_score"):
+            self.util.debug(f"Best score: {trained.best_score}")
 
     def get_type(self):
         return "xgb"
