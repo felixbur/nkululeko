@@ -4,7 +4,11 @@ import numpy as np
 import pandas as pd
 
 from nkululeko.constants import SAMPLING_RATE
-from nkululeko.feat_extract.feats_audio import read_indexed_audio, series_to_float_df
+from nkululeko.feat_extract.feats_audio import (
+    read_indexed_audio,
+    series_to_float_df,
+    to_mono,
+)
 from nkululeko.feat_extract.featureset import Featureset
 
 try:
@@ -136,11 +140,12 @@ class LfccSet(Featureset):
                     f"got nan: {self.df.shape} {self.df.isnull().sum().sum()}"
                 )
 
-    def extract_sample(self, signal, _sr):
+    def extract_sample(self, signal, sr):
         if not self.extractor.available:
             self.extractor.warn_unavailable()
             return pd.DataFrame([{}]).to_numpy()
-        signal_tensor = torch.tensor(signal, device=self.device).float()
+        signal = to_mono(signal, sr, self.sample_rate)
+        signal_tensor = torch.tensor(signal[0], device=self.device).float()
         feats = self.extractor.extract(signal_tensor)
         return pd.DataFrame([feats]).astype(float).to_numpy()
 

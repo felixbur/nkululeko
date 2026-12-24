@@ -82,7 +82,7 @@ Source: `nkululeko/feat_extract/feats_praat_core.py` (David R. Feinberg's PraatS
 | `rapJitter` | Relative average perturbation (3-point) | Jitter averaged over 3 consecutive cycles; smoother than local. |
 | `ppq5Jitter` | 5-point period perturbation quotient | Smoothed over 5 cycles; preferred in clinical voice research. |
 | `ddpJitter` | Difference of differences of periods (= 3 × rap) | Rate of change of jitter; sensitive to rapid period irregularity. |
-| `JitterPCA` | PC1 of all 5 jitter measures | Composite jitter index; reduces redundancy. |
+| `JitterPCA` | PC1 of all 5 jitter measures | Composite jitter index; reduces redundancy. Relative to the other files, only used with `praat.corpus_features = True`. |
 
 **Shimmer (amplitude perturbation)**
 
@@ -94,7 +94,7 @@ Source: `nkululeko/feat_extract/feats_praat_core.py` (David R. Feinberg's PraatS
 | `apq5Shimmer` | Amplitude perturbation quotient (5-point) | Smoothed shimmer over 5 cycles. |
 | `apq11Shimmer` | Amplitude perturbation quotient (11-point) | Widely used clinical shimmer measure. |
 | `ddaShimmer` | Difference of differences of amplitudes (= 3 × apq3) | Rate of shimmer change. |
-| `ShimmerPCA` | PC1 of all 6 shimmer measures | Composite shimmer index. |
+| `ShimmerPCA` | PC1 of all 6 shimmer measures | Composite shimmer index. Relative to the other files, only used with `praat.corpus_features = True`. |
 
 **Formants** (measured at glottal pulse times using Burg algorithm)
 
@@ -109,7 +109,7 @@ Source: `nkululeko/feat_extract/feats_praat_core.py` (David R. Feinberg's PraatS
 
 | Feature | Definition | Biomarker interpretation |
 |---------|-----------|--------------------------|
-| `pF` | Mean z-scored sum of F1–F4 | Formant position; correlated with body size and age. |
+| `pF` | Mean z-scored sum of F1–F4 | Formant position; correlated with body size and age. Relative to the other files, only used with `praat.corpus_features = True`. |
 | `fdisp` | (F4 − F1) / 3 | Formant dispersion; inversely related to VTL. |
 | `avgFormant` | (F1+F2+F3+F4) / 4 | Average resonance level. |
 | `mff` | Geometric mean of F1–F4 | VTL estimator based on formant product. |
