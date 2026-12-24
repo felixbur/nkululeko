@@ -592,9 +592,10 @@ class TestInference:
         context = infer._setup_context(bundle)
         files = df.index.get_level_values("file")
         feats = self._Extractor(tmp_path).feats.loc[files].set_axis(df.index)
-        return bundle, infer._predict_from_bundle(
+        result = infer._predict_from_bundle(
             feats, bundle, Util("infer", context=context)
         )
+        return bundle, context, result
 
     def _test_split(self, tmp_path):
         return audformat.utils.read_csv(tmp_path / "test.csv")
@@ -612,7 +613,7 @@ class TestInference:
         doit(config_file)
         df = self._test_split(tmp_path)
         by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
-        bundle, by_infer = self._infer(tmp_path, config_file, df)
+        bundle, context, by_infer = self._infer(tmp_path, config_file, df)
 
         columns = {f"emotion_{c}" for c in [*EMOTIONS, "predicted"]}
         columns |= {f"gender_{c}" for c in ["female", "male", "predicted"]}
@@ -622,6 +623,10 @@ class TestInference:
                 assert (result[f"{target}_predicted"] == df[target]).mean() > 0.8
         assert bundle["manifest"]["targets"] == ["emotion", "gender"]
         assert bundle["manifest"]["target_labels"]["gender"] == ["female", "male"]
+        # as in training: the first target's encoder, and a dict with all
+        assert list(context.label_encoder.classes_) == sorted(EMOTIONS)
+        assert list(context.label_encoders) == ["emotion", "gender"]
+        assert context.label_encoders["emotion"] is context.label_encoder
 
     @pytest.mark.parametrize(
         "model",
@@ -640,8 +645,10 @@ class TestInference:
         doit(config_file)
         df = self._test_split(tmp_path)
         by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
-        _, by_infer = self._infer(tmp_path, config_file, df)
+        _, context, by_infer = self._infer(tmp_path, config_file, df)
         assert list(by_infer.columns) == ["arousal_predicted", "valence_predicted"]
+        assert context.label_encoder is None
+        assert context.label_encoders is None
         np.testing.assert_allclose(by_predict, by_infer, atol=1e-4)
         for target in ("arousal", "valence"):
             assert df[target].corr(by_infer[f"{target}_predicted"]) > 0.8
@@ -654,10 +661,12 @@ class TestInference:
         doit(config_file)
         df = self._test_split(tmp_path)
         by_predict = self._predict(tmp_path, monkeypatch, config_file, df)
-        bundle, by_infer = self._infer(tmp_path, config_file, df)
+        bundle, context, by_infer = self._infer(tmp_path, config_file, df)
         assert set(by_predict.columns) == {*EMOTIONS, "predicted"}
         assert set(by_infer.columns) == {*EMOTIONS, "predicted"}
         assert "targets" not in bundle["manifest"]
+        assert context.label_encoder is bundle["label_encoder"]
+        assert context.label_encoders is None
 
 
 def test_opensmile_is_found_by_its_feats_type(tmp_path):

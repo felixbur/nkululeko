@@ -89,7 +89,9 @@ def _load_bundle(bundle_dir):
     """Load all bundle artifacts and return them as a dict.
 
     Returns:
-        dict with keys: manifest, config, model, scaler, label_encoder, feature_schema
+        dict with keys: manifest, config, model_clf, scaler, label_encoder,
+        feature_schema, bundle_dir. With several targets, model_clf and
+        label_encoder are dicts with an entry per target.
     """
     bundle_dir = safe_path(bundle_dir)
 
@@ -181,7 +183,13 @@ def _setup_context(bundle):
 
     targets = normalize_targets(config)
     context = ExperimentContext(config=config, module="infer", targets=targets)
-    context.label_encoder = bundle["label_encoder"]
+    label_encoder = bundle["label_encoder"]
+    if isinstance(label_encoder, dict):
+        # several targets: one encoder each, that of the first (main) target
+        # is also the context's label_encoder
+        context.label_encoders = label_encoder
+        label_encoder = label_encoder.get(targets[0])
+    context.label_encoder = label_encoder
     labels = bundle["manifest"].get("labels", None)
     if labels is not None:
         context.labels = labels

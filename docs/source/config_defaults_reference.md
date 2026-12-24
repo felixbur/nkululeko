@@ -20,7 +20,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 * `'FEATS'.'audmodel.id'`: `False` (nkululeko/feat_extract/feats_audmodel.py:118), `'audmodel'` (nkululeko/feat_extract/feats_audmodel.py:276), `'audmodel'` (nkululeko/feat_extract/feats_audmodel.py:389)
 * `'FEATS'.'emotion2vec.model'`: `model_mapping.get(self.feat_type, 'emotion2vec/emotion2vec_base')` (nkululeko/feat_extract/feats_emotion2vec.py:57), `_MODEL_MAPPING.get(self.feats_type, 'emotion2vec/emotion2vec_plus_large')` (nkululeko/feat_extract/feats_emotion2vec_emotion.py:77)
 * `'FEATS'.'pooling'`: `False` (nkululeko/utils/naming.py:420), `"['mean', 'std']"` (nkululeko/utils/sequences.py:137)
-* `'FEATS'.'type'`: `['os']` (nkululeko/bundle.py:238), `'os'` (nkululeko/data/datasplitter.py:513), `['os']` (nkululeko/experiment.py:272), `['os']` (nkululeko/infer.py:210), `None` (nkululeko/predict.py:225), `None` (nkululeko/predict.py:1001)
+* `'FEATS'.'type'`: `['os']` (nkululeko/bundle.py:238), `'os'` (nkululeko/data/datasplitter.py:513), `['os']` (nkululeko/experiment.py:272), `['os']` (nkululeko/infer.py:218), `None` (nkululeko/predict.py:225), `None` (nkululeko/predict.py:1001)
 * `'FINETUNE'.'loss'`: `'cross'` (nkululeko/models/finetune_config.py:158), `'1-ccc'` (nkululeko/models/finetune_config.py:161)
 * `'MODEL'.'C_val'`: `'1.0'` (nkululeko/feat_extract/feats_analyser.py:256), `'1.0'` (nkululeko/feat_extract/feats_analyser.py:327), `'1'` (nkululeko/models/model_svm.py:16), `'0.001'` (nkululeko/models/model_svr.py:16)
 * `'MODEL'.'adm.branches'`: `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:140), `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:582), `'time,spectral,phase'` (nkululeko/utils/naming.py:260)
