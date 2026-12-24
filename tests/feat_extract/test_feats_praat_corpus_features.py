@@ -120,7 +120,7 @@ def test_bundle(tmp_path, monkeypatch, columns):
     monkeypatch.setattr(feature_extractor, "FeatureExtractor", lambda *a, **k: a_set)
     a_set = SimpleNamespace(extract=lambda: "features")
     context = _context(tmp_path)
-    bundle = {"feature_schema": columns and {"columns": columns}}
+    bundle = {"feature_schema": columns and {"columns": columns}, "manifest": {}}
     util = Util("test", context=context)
     file = "data/test/audio/03a01Fa.wav"
     assert infer._extract_features([file], bundle, util) == "features"
