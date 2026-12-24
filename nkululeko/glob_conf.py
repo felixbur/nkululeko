@@ -26,6 +26,8 @@ _STATE_FIELDS = frozenset(
         "target",
         "split3",
         "got_speaker",
+        "targets",
+        "label_encoders",
     }
 )
 
@@ -53,6 +55,8 @@ __all__ = [
     "target",
     "split3",
     "got_speaker",
+    "targets",
+    "label_encoders",
 ]
 
 

@@ -27,6 +27,13 @@ from nkululeko.scaler import Scaler
 from nkululeko.testing_predictor import TestPredictor
 from nkululeko.utils.dataframe import cache_has_source_db, read_cached_df, tag_source_db
 from nkululeko.utils.pickle_integrity import save_checksum, verify_checksum
+from nkululeko.utils.targets import (
+    MULTI_TARGET_MODULES,
+    PRIMARY_TARGET_MODULES,
+    check_multi_target_config,
+    get_multi_targets,
+    normalize_targets,
+)
 from nkululeko.utils.util import Util
 
 
@@ -52,6 +59,10 @@ class Experiment:
         audeer.mkdir(self.data_dir)  # create the experiment directory
         self.util = Util("experiment", context=self.context)
         self.context.util = self.util
+        try:
+            self.context.targets = normalize_targets(self.context.config)
+        except ValueError as e:
+            self.util.error(e)
         self.split3 = eval(self.util.config_val("EXP", "traindevtest", "False"))
         self.context.split3 = self.split3
         fresh_report = eval(self.util.config_val("REPORT", "fresh", "False"))
@@ -79,7 +90,26 @@ class Experiment:
         self.feats_dev = None
 
     def set_module(self, module):
+        """Set the name of the nkululeko module that runs this experiment.
+
+        With several targets, modules that only process the data go on with
+        the first one; modules that would need to handle a model's
+        predictions per target are rejected.
+        """
         self.context.module = module
+        targets = get_multi_targets(self.context)
+        if not targets or module in MULTI_TARGET_MODULES:
+            return
+        if module not in PRIMARY_TARGET_MODULES:
+            self.util.error(
+                f"the {module} module does not support several targets yet "
+                f"(DATA.target = {targets})"
+            )
+        self.util.warn(
+            f"the {module} module only uses the first of the targets {targets}"
+        )
+        self.context.targets = targets[:1]
+        self.context.config["DATA"].pop("targets", None)
 
     def store_report(self):
         report_path = os.path.join(self.data_dir, "report.pkl")
@@ -101,6 +131,10 @@ class Experiment:
 
     def load_datasets(self):
         """Load all databases specified in the configuration and map the labels."""
+        targets = get_multi_targets(self.context)
+        if targets:
+            check_multi_target_config(self.util)
+            self.util.debug(f"several targets: {targets}")
         ds = ast.literal_eval(self.context.config["DATA"]["databases"])
         self.datasets = {}
         self.got_speaker, self.got_gender, self.got_age = False, False, False
@@ -157,6 +191,8 @@ class Experiment:
                 keep original string labels (the caller is then responsible for
                 encoding before passing the dataframe to a model).
         """
+        if get_multi_targets(self.context):
+            self.util.error("DATA.tests is not supported with several targets yet")
         test_dbs = ast.literal_eval(self.context.config["DATA"]["tests"])
         self.df_test = pd.DataFrame()
         start_fresh = eval(self.util.config_val("DATA", "no_reuse", "False"))
@@ -228,6 +264,7 @@ class Experiment:
             self.df_train, self.df_test = self.datasplitter.fill_train_and_tests()
         self.test_ds_df = getattr(self.datasplitter, "test_ds_df", {})
         self.label_encoder = self.context.label_encoder
+        self.label_encoders = self.context.label_encoders
 
     def extract_test_feats(self):
         self.feats_test = pd.DataFrame()
@@ -847,6 +884,15 @@ class Experiment:
         self.__dict__.update(tmp_dict)
         self.context = context
         self.context.labels = self.labels
+        self._restore_targets()
+
+    def _restore_targets(self):
+        """Give the context what models for several targets need, after the
+        experiment was loaded from disk."""
+        if get_multi_targets(self.context):
+            self.context.target = self.target
+            self.context.label_encoder = getattr(self, "label_encoder", None)
+            self.context.label_encoders = getattr(self, "label_encoders", None)
 
     def save(self, filename):
         if self.runmgr.modelrunner.model.is_ann():

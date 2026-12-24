@@ -16,6 +16,17 @@ class MLPModel(Model):
     """MLP = multi layer perceptron."""
 
     is_classifier = True
+    label_dtype = torch.int64
+    skip_non_finite = False  # skip train steps with a NaN/inf loss
+
+    def _setup_task(self):
+        """Set the size of the output layer and the loss."""
+        self.class_num = len(self.context.labels)
+        self._setup_criterion()
+
+    def _label_columns(self):
+        """The column(s) of the label dataframe that the model learns."""
+        return self.target
 
     def __init__(self, df_train, df_test, feats_train, feats_test, context=None):
         """Constructor, taking all dataframes.
@@ -34,10 +45,8 @@ class MLPModel(Model):
         if manual_seed:
             self.util.debug(f"seeding random to {manual_seed}")
             torch.manual_seed(int(manual_seed))
-        labels = self.context.labels
-        self.class_num = len(labels)
-        # set up loss criterion
-        self._setup_criterion()
+        # set up output size and loss criterion
+        self._setup_task()
         activation, act_func = self._get_activation()
         self.util.debug(f"using activation function: {act_func}")
         # set up the model, use GPU if availabe
@@ -120,7 +129,7 @@ class MLPModel(Model):
 
             # moved to the device once: SAM runs compute_loss twice per batch
             features = features.to(self.device)
-            labels = labels.to(self.device, dtype=torch.int64)
+            labels = labels.to(self.device, dtype=self.label_dtype)
             if domain_labels is not None:
                 domain_labels = domain_labels.to(self.device)
 
@@ -132,11 +141,16 @@ class MLPModel(Model):
                     hidden, domain_labels
                 )
 
-            loss = self._optimize(self.optimizer, compute_loss, modules=[self.model])
-            if loss is None:  # SAM skipped a non-finite step
+            loss = self._optimize(
+                self.optimizer,
+                compute_loss,
+                skip_non_finite=self.skip_non_finite,
+                modules=[self.model],
+            )
+            if loss is None:  # a non-finite step was skipped
                 continue
             losses.append(loss.item())
-        # an epoch in which SAM skipped every step has no loss
+        # an epoch in which every step was skipped has no loss
         self.loss = float(np.mean(losses)) if losses else 0.0
 
     def evaluate(self, model, loader, device):
@@ -220,7 +234,7 @@ class MLPModel(Model):
         # this loop made building the loader O(n^2) (GH #444: 16114 rows
         # after balancing = ros took over 10 minutes; ~30s once hoisted).
         x_values = df_x.values
-        y_values = df_y[self.target].values
+        y_values = df_y[self._label_columns()].values
         data = []
         for i in range(len(df_x)):
             item = [x_values[i], y_values[i]]

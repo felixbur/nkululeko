@@ -57,6 +57,7 @@ from nkululeko.constants import PREDICTED_LABEL_KEY, VERSION, SAMPLING_RATE
 from nkululeko.experiment_context import ExperimentContext, set_context
 from nkululeko.utils.errors import NkululukoError
 from nkululeko.utils.files import find_files
+from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
 
@@ -909,6 +910,48 @@ def _flatten_features(features):
     return np.array(features).flatten()
 
 
+def _decode_sample_result(result, is_classification, lab_enc):
+    """Convert what a model's predict_sample() returns for one target to
+    output columns: a probability per class (classification only) and
+    "predicted"."""
+    if not is_classification:
+        # Flatten to a plain scalar: TunedModel.predict_sample() returns
+        # a 1-element array (e.g. array([0.42])) rather than the bare
+        # scalar other model types' predict_sample() returns.
+        return {"predicted": float(np.asarray(result).reshape(-1)[0])}
+
+    row = {}
+    # Some classifiers' predict_sample() (see model.py) carry the
+    # actual predicted label under this sentinel key, since for
+    # calibrated classifiers like SVC(probability=True) it can
+    # genuinely disagree with argmax(predict_proba) (GH #440);
+    # must be popped out before the probability columns below are
+    # built from the rest of the dict.
+    predicted_label = result.pop(PREDICTED_LABEL_KEY, None)
+    if lab_enc is not None:
+        for k, v in result.items():
+            try:
+                label = lab_enc.inverse_transform(np.array(int(k)).reshape(1))[0]
+            except Exception:
+                label = str(k)
+            row[label] = f"{v:.3f}"
+        if predicted_label is not None:
+            try:
+                row["predicted"] = lab_enc.inverse_transform(
+                    np.array(int(predicted_label)).reshape(1)
+                )[0]
+            except Exception:
+                row["predicted"] = str(predicted_label)
+        elif row:
+            row["predicted"] = max(row, key=lambda c: float(row[c]))
+    else:
+        for k, v in result.items():
+            row[str(k)] = v
+        if predicted_label is not None:
+            row["predicted"] = str(predicted_label)
+    return row
+
+
 def _get_fitted_scaler(expr):
     """The scaler that was fitted on the training data, or None if there is
     none that fits new samples (per speaker, or binned)."""
@@ -936,6 +979,9 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
 
     model = expr.runmgr.get_best_model()
     lab_enc = getattr(expr, "label_encoder", None)
+    # with several targets, each has its own encoder and output columns
+    targets = get_multi_targets(expr.context)
+    lab_encs = getattr(expr, "label_encoders", None) or {}
 
     # Finetuned (transformer) models do their own feature extraction inside
     # predict_sample() and consume the raw audio signal directly - their
@@ -1014,43 +1060,15 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
                 failures.append(str(e))
             continue
 
-        row = {}
-        if is_classification:
-            # Some classifiers' predict_sample() (see model.py) carry the
-            # actual predicted label under this sentinel key, since for
-            # calibrated classifiers like SVC(probability=True) it can
-            # genuinely disagree with argmax(predict_proba) (GH #440);
-            # must be popped out before the probability columns below are
-            # built from the rest of the dict.
-            predicted_label = result_dict.pop(PREDICTED_LABEL_KEY, None)
-            if lab_enc is not None:
-                for k, v in result_dict.items():
-                    try:
-                        label = lab_enc.inverse_transform(np.array(int(k)).reshape(1))[
-                            0
-                        ]
-                    except Exception:
-                        label = str(k)
-                    row[label] = f"{v:.3f}"
-                if predicted_label is not None:
-                    try:
-                        row["predicted"] = lab_enc.inverse_transform(
-                            np.array(int(predicted_label)).reshape(1)
-                        )[0]
-                    except Exception:
-                        row["predicted"] = str(predicted_label)
-                elif row:
-                    row["predicted"] = max(row, key=lambda c: float(row[c]))
-            else:
-                for k, v in result_dict.items():
-                    row[str(k)] = v
-                if predicted_label is not None:
-                    row["predicted"] = str(predicted_label)
+        if targets:
+            row = {}
+            for target in targets:
+                columns = _decode_sample_result(
+                    result_dict[target], is_classification, lab_encs.get(target)
+                )
+                row.update({f"{target}_{col}": v for col, v in columns.items()})
         else:
-            # Flatten to a plain scalar: TunedModel.predict_sample() returns
-            # a 1-element array (e.g. array([0.42])) rather than the bare
-            # scalar other model types' predict_sample() returns.
-            row["predicted"] = float(np.asarray(result_dict).reshape(-1)[0])
+            row = _decode_sample_result(result_dict, is_classification, lab_enc)
 
         pred_rows.append(row)
         index_keep.append(idx)
@@ -1134,7 +1152,8 @@ def _get_feature_extractor(model_name, util):
         ext.init_model()
         return ext
     if (
-        "opensmile" in model_lower
+        model_lower == "os"  # the name in FEATS.type
+        or "opensmile" in model_lower
         or "gemaps" in model_lower
         or "compare" in model_lower
     ):

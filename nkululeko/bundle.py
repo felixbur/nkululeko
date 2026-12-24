@@ -33,6 +33,7 @@ import audeer
 from nkululeko.constants import VERSION
 from nkululeko.experiment import Experiment
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
 
@@ -51,8 +52,14 @@ def _get_scaler_obj(expr):
     return getattr(scaler_feats, "scaler", None)
 
 
-def _build_manifest(expr, util, labels, feats_type, scale_type, model_type):
-    """Build the manifest.json content as a dictionary."""
+def _build_manifest(
+    expr, util, labels, feats_type, scale_type, model_type, target_labels=None
+):
+    """Build the manifest.json content as a dictionary.
+
+    target_labels is only given with several targets: a dict with the labels
+    of each target (None for regression).
+    """
     target = util.config_val("DATA", "target", "emotion")
     is_classification = util.exp_is_classification()
 
@@ -87,12 +94,19 @@ def _build_manifest(expr, util, labels, feats_type, scale_type, model_type):
     }
     if is_classification and labels is not None:
         manifest["labels"] = list(labels)
+    if target_labels:
+        # model.pkl and label_encoder.pkl have a dict with these as keys
+        manifest["targets"] = list(target_labels)
+        if is_classification:
+            manifest["target_labels"] = target_labels
     manifest["features"] = features_info
 
     return manifest
 
 
-def _build_inference_ini(util, feats_type, scale_type, model_type, labels, target):
+def _build_inference_ini(
+    util, feats_type, scale_type, model_type, labels, target, targets=None
+):
     """Build a sanitized inference.ini config."""
     config = configparser.ConfigParser()
 
@@ -103,7 +117,7 @@ def _build_inference_ini(util, feats_type, scale_type, model_type, labels, targe
         config["EXP"]["language"] = language
 
     # DATA section - only target and labels
-    config["DATA"] = {"target": target}
+    config["DATA"] = {"target": str(targets) if targets else target}
     if labels is not None:
         config["DATA"]["labels"] = str(list(labels))
 
@@ -147,13 +161,17 @@ def _build_readme(manifest, expr_name):
         f"# Nkululeko Bundle: {expr_name}",
         "",
         f"- **Task:** {task}",
-        f"- **Target:** {target}",
+        f"- **Target:** {', '.join(manifest.get('targets', [target]))}",
         f"- **Model type:** {model_type}",
         f"- **Nkululeko version:** {nk_version}",
         f"- **Python version:** {manifest.get('python_version', 'unknown')}",
         "",
     ]
-    if labels:
+    if manifest.get("target_labels"):
+        for name, names in manifest["target_labels"].items():
+            lines.append(f"- **Labels of {name}:** {', '.join(str(l) for l in names)}")
+        lines.append("")
+    elif labels:
         lines.append(f"- **Labels:** {', '.join(str(l) for l in labels)}")
         lines.append("")
     if features:
@@ -222,6 +240,13 @@ def export_bundle(config_file, output_dir=None):
     if scale_type and scale_type.lower() in ("false", "0", "no", "none", ""):
         scale_type = None
     model_type = util.config_val("MODEL", "type", "svm")
+    targets = get_multi_targets(expr.context)
+    target_labels = None
+    if targets:
+        encoders = expr.label_encoders or {}
+        target_labels = {
+            t: encoders[t].classes_.tolist() if t in encoders else None for t in targets
+        }
 
     # Get best model info
     best_report = expr.runmgr.get_best_result(expr.runmgr.best_results)
@@ -249,8 +274,12 @@ def export_bundle(config_file, output_dir=None):
             f"Model file not found: {model_path}. "
             "Ensure [MODEL] save = True was set during training."
         )
-    with open(model_path, "rb") as f:
-        model_data = f.read()
+    if targets:
+        # one estimator per target; those of an mlp share one network
+        model_data = pickle.dumps(expr.runmgr.get_best_model().get_estimators())
+    else:
+        with open(model_path, "rb") as f:
+            model_data = f.read()
     # torch.save (default serialization) writes a ZIP archive with this magic.
     if model_data[:4] == b"PK\x03\x04":
         util.error(
@@ -292,7 +321,9 @@ def export_bundle(config_file, output_dir=None):
             scale_type = None
 
     # 3. Save label encoder
-    label_encoder = getattr(expr, "label_encoder", None)
+    label_encoder = getattr(
+        expr, "label_encoders" if targets else "label_encoder", None
+    )
     if label_encoder is not None:
         dest_le = os.path.join(output_dir, "label_encoder.pkl")
         with open(dest_le, "wb") as f:
@@ -308,7 +339,9 @@ def export_bundle(config_file, output_dir=None):
     util.debug(f"  feature_schema -> {dest_schema}")
 
     # 5. Manifest
-    manifest = _build_manifest(expr, util, labels, feats_type, scale_type, model_type)
+    manifest = _build_manifest(
+        expr, util, labels, feats_type, scale_type, model_type, target_labels
+    )
     dest_manifest = os.path.join(output_dir, "manifest.json")
     with open(dest_manifest, "w") as f:
         json.dump(manifest, f, indent=2)
@@ -316,7 +349,7 @@ def export_bundle(config_file, output_dir=None):
 
     # 6. Inference config
     inference_config = _build_inference_ini(
-        util, feats_type, scale_type, model_type, labels, target
+        util, feats_type, scale_type, model_type, labels, target, targets
     )
     dest_ini = os.path.join(output_dir, "inference.ini")
     with open(dest_ini, "w") as f:

@@ -29,6 +29,7 @@ import pandas as pd
 from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.constants import AUDIO_EXTS, VERSION
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.targets import normalize_targets
 from nkululeko.utils.util import Util
 
 
@@ -88,7 +89,9 @@ def _load_bundle(bundle_dir):
     """Load all bundle artifacts and return them as a dict.
 
     Returns:
-        dict with keys: manifest, config, model, scaler, label_encoder, feature_schema
+        dict with keys: manifest, config, model_clf, scaler, label_encoder,
+        feature_schema, bundle_dir. With several targets, model_clf and
+        label_encoder are dicts with an entry per target.
     """
     bundle_dir = safe_path(bundle_dir)
 
@@ -178,8 +181,15 @@ def _setup_context(bundle):
     if "databases" not in config["DATA"]:
         config["DATA"]["databases"] = "['adhoc']"
 
-    context = ExperimentContext(config=config, module="infer")
-    context.label_encoder = bundle["label_encoder"]
+    targets = normalize_targets(config)
+    context = ExperimentContext(config=config, module="infer", targets=targets)
+    label_encoder = bundle["label_encoder"]
+    if isinstance(label_encoder, dict):
+        # several targets: one encoder each, that of the first (main) target
+        # is also the context's label_encoder
+        context.label_encoders = label_encoder
+        label_encoder = label_encoder.get(targets[0])
+    context.label_encoder = label_encoder
     labels = bundle["manifest"].get("labels", None)
     if labels is not None:
         context.labels = labels
@@ -255,7 +265,26 @@ def _predict_from_bundle(feats, bundle, util):
     # Replace NaNs
     feats = feats.fillna(0)
 
-    # Predict
+    targets = manifest.get("targets")
+    if not targets:
+        return _predict_target(feats, model_clf, label_encoder, is_classification)
+    if set(model_clf) != set(targets):
+        _fail(
+            f"bundle integrity error: the manifest has the targets {targets}, "
+            f"but the model is for {list(model_clf)}"
+        )
+    results = [
+        _predict_target(
+            feats, model_clf[t], (label_encoder or {}).get(t), is_classification
+        ).add_prefix(f"{t}_")
+        for t in targets
+    ]
+    return pd.concat(results, axis=1)
+
+
+def _predict_target(feats, model_clf, label_encoder, is_classification):
+    """Predict one target: a DataFrame with a probability per class (if the
+    model has them) and "predicted"."""
     results = pd.DataFrame(index=feats.index)
 
     if is_classification and hasattr(model_clf, "predict_proba"):

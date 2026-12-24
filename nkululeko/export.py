@@ -74,6 +74,7 @@ def main():
         config = configparser.ConfigParser()
         config.read(config_file)
         expr = Experiment(config)
+        expr.set_module("export")
         util = Util("export")
         util.debug(
             f"running {expr.name} from config {config_file}, nkululeko version {VERSION}"

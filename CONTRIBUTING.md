@@ -135,6 +135,18 @@ Internal data conventions
 	never overwrite it unconditionally, since an earlier step may have already
 	populated it with a more informative value (e.g. binned class names).
 
+-	Several targets: `DATA.target` is always the name of one column by the
+	time any component reads it. If the config has a list, `Experiment`
+	replaces it with the first entry and keeps all of them in
+	`context.targets` (see `nkululeko/utils/targets.py`). Code that supports
+	several targets asks `get_multi_targets(context)`, and can get a context
+	for each one from `context.for_target(name)`. The first target is the
+	main one: only its missing labels drop a sample. The numeric labels of
+	each other target are in its own column, `label_column(target)`, with NaN
+	for "no label"; the encoders are in `context.label_encoders`.
+	An option that is only defined for one target belongs in the list of
+	`check_multi_target_config()`, so that it is not silently ignored.
+
 -	Config defaults: every `config_val()`/`config_val_bool()`/`config_val_list()`/
 	`config_val_data()` call site's `(section, key, default)` is scanned by
 	`scripts/gen_defaults_table.py` into
