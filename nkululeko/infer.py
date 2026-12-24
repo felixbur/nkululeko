@@ -117,7 +117,12 @@ def _load_bundle(bundle_dir):
     if not os.path.isfile(ini_path):
         _fail(f"bundle integrity error: inference config not found: {ini_path}")
     config = configparser.ConfigParser()
-    if not config.read(ini_path):
+    try:
+        found = config.read(ini_path, encoding="utf-8")
+    except UnicodeDecodeError:
+        # older versions used the default encoding of the system, on Windows cp1252
+        found = config.read(ini_path, encoding="cp1252")
+    if not found:
         _fail(f"could not read bundle inference config: {ini_path}")
 
     # Load model
@@ -260,33 +265,23 @@ def _predict_from_bundle(feats, bundle, util):
 
     if is_classification and hasattr(model_clf, "predict_proba"):
         probas = model_clf.predict_proba(feats.values)
-        classes = model_clf.classes_
-        predictions = []
-
-        for i, cls in enumerate(classes):
+        for i, cls in enumerate(model_clf.classes_):
             if label_encoder is not None:
                 label = label_encoder.inverse_transform([int(cls)])[0]
             else:
                 label = str(cls)
             results[label] = probas[:, i]
 
-        # Get predicted class
-        pred_indices = probas.argmax(axis=1)
-        pred_classes = [classes[i] for i in pred_indices]
+    # Like the experiment, use predict() and not the most probable class: for an
+    # SVM they can differ, see Model.get_predictions()
+    predictions = model_clf.predict(feats.values)
+    if is_classification:
+        # decode the class ids to human-readable labels
         if label_encoder is not None:
-            pred_labels = label_encoder.inverse_transform(
-                [int(c) for c in pred_classes]
-            )
-        else:
-            pred_labels = [str(c) for c in pred_classes]
-        results["predicted"] = pred_labels
-    else:
-        predictions = model_clf.predict(feats.values)
-        # For classifiers without predict_proba, still decode numeric class IDs
-        # to human-readable labels when a label encoder is available.
-        if is_classification and label_encoder is not None:
             predictions = label_encoder.inverse_transform([int(p) for p in predictions])
-        results["predicted"] = predictions
+        else:
+            predictions = [str(p) for p in predictions]
+    results["predicted"] = predictions
 
     return results
 
