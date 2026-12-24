@@ -69,6 +69,7 @@ class VoicesauceSet(Featureset):
             df.set_index(index)
             df = self.util.handle_nan(df, context="voicesauce features")
             df = df.astype(float)
+            self.sample_columns = list(df.columns)
             feats = df.to_numpy()
         finally:
             os.remove(tmp_audio_name)

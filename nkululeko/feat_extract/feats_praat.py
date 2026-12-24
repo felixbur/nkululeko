@@ -58,5 +58,6 @@ class PraatSet(Featureset):
         df.set_index(index)
         df = self.util.handle_nan(df, context="praat features")
         df = df.astype(float)
+        self.sample_columns = list(df.columns)
         feats = df.to_numpy()
         return feats

@@ -209,6 +209,7 @@ class Opensmileset(Featureset):
                 feature_level=self.feature_level,
             )
             feats = smile.process_signal(signal, sr)
+            self.sample_columns = list(feats.columns)
             return feats.to_numpy()
         except Exception as e:
             self.util.error(f"Failed to extract features from sample: {str(e)}")

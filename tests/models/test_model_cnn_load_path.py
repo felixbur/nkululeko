@@ -44,7 +44,8 @@ def test_load_path_builds_a_usable_model(stored_model_path):
     model.load_path(stored_model_path, run=0, epoch=0)
 
     assert isinstance(model.model, myCNN)
-    images = torch.rand(2, 3, 256, 256)
+    # load_path() puts the model on the GPU if there is one
+    images = torch.rand(2, 3, 256, 256).to(model.device)
     logits = model.model(images)
     assert logits.shape == (2, 3)
 

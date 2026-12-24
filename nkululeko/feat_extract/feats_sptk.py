@@ -126,6 +126,7 @@ class SptkSet(Featureset):
                     df[col] = df[col].fillna(0)
 
         df = df.astype(float)
+        self.sample_columns = list(df.columns)
         feats = df.to_numpy()
 
         return feats

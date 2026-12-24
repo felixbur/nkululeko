@@ -25,6 +25,8 @@ class Featureset(ContextAware):
     df = None  # pandas dataframe to store the features
     # (and indexed with the data from the sets)
     data_df = None  # dataframe to get audio paths
+    # names of the values extract_sample() returned, None if they have no names
+    sample_columns = None
 
     def __init__(self, name, data_df, feats_type, context=None):
         """Constructor.
