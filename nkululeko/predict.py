@@ -1163,6 +1163,10 @@ def _get_feature_extractor(model_name, util):
         from nkululeko.feat_extract.feats_praat import PraatSet
 
         return PraatSet(model_name, None, model_name)
+    if "voicesauce" in model_lower:
+        from nkululeko.feat_extract.feats_voicesauce import VoicesauceSet
+
+        return VoicesauceSet(model_name, None, model_name)
     if "audmodel" in model_lower:
         from nkululeko.feat_extract.feats_audmodel import AudmodelSet
 

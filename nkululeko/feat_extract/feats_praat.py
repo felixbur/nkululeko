@@ -1,5 +1,6 @@
 # feats_praat.py
 import os
+import tempfile
 
 import numpy as np
 import pandas as pd
@@ -50,13 +51,16 @@ class PraatSet(Featureset):
         import audformat
         import audiofile
 
-        tmp_audio_names = ["praat_audio_tmp.wav"]
-        audiofile.write(tmp_audio_names[0], signal, sr)
-        df = pd.DataFrame(index=tmp_audio_names)
-        index = audformat.utils.to_segmented_index(df.index, allow_nat=False)
-        df = feats_praat_core.compute_features(index)
-        df.set_index(index)
+        # A unique file: with a fixed name, a parallel process could overwrite
+        # the audio before it is read, see also feats_voicesauce.py
+        fd, tmp_audio_name = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
+        try:
+            audiofile.write(tmp_audio_name, signal, sr, bit_depth=32)
+            df = pd.DataFrame(index=[tmp_audio_name])
+            index = audformat.utils.to_segmented_index(df.index, allow_nat=False)
+            df = feats_praat_core.compute_features(index)
+        finally:
+            os.remove(tmp_audio_name)
         df = self.util.handle_nan(df, context="praat features")
-        df = df.astype(float)
-        feats = df.to_numpy()
-        return feats
+        return df.astype(float).to_numpy()
