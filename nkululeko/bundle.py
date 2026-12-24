@@ -13,8 +13,12 @@ The bundle contains everything needed for inference:
     - feature_schema.json: feature column names and dimensions
     - README.md: human-readable description
 
+With --format onnx the bundle has a model.onnx with the scaler embedded
+instead of the pickle files, see nkululeko/onnx_bundle.py.
+
 Usage:
     python -m nkululeko.bundle --config exp.ini [--output /path/to/bundle]
+        [--format native|onnx]
 
 The bundle can then be used with:
     python -m nkululeko.infer my_bundle --file audio.wav
@@ -162,6 +166,20 @@ def _build_readme(manifest, expr_name):
             lines.append(f"- **Scaler:** {features['scale']}")
         lines.append("")
 
+    if manifest.get("format") == "onnx":
+        lines.extend(
+            [
+                "- **Format:** ONNX, no pickle files",
+                "- **License and training data:** not stated, please add before "
+                "publishing",
+                "",
+                "`model.onnx` takes raw, unscaled features in the order of "
+                "`feature_schema.json`. `manifest.json` describes its input and "
+                "output, so any ONNX Runtime application can use it.",
+                "",
+            ]
+        )
+
     lines.extend(
         [
             "## Usage",
@@ -180,12 +198,14 @@ def _build_readme(manifest, expr_name):
     return "\n".join(lines)
 
 
-def export_bundle(config_file, output_dir=None):
+def export_bundle(config_file, output_dir=None, bundle_format="native"):
     """Export a trained experiment as a bundle directory.
 
     Args:
         config_file: Path to the experiment configuration file.
-        output_dir: Optional output path. Defaults to <root>/<name>/export.
+        output_dir: Optional output path. Defaults to <root>/<name>/export,
+            or <root>/<name>/export_onnx for ONNX bundles.
+        bundle_format: "native" (pickle files) or "onnx".
 
     Returns:
         Path to the created bundle directory.
@@ -233,9 +253,19 @@ def export_bundle(config_file, output_dir=None):
         output_dir = util.config_val(
             "EXPORT",
             "bundle_path",
-            os.path.join(expr.root, expr.name, "export"),
+            os.path.join(
+                expr.root,
+                expr.name,
+                "export_onnx" if bundle_format == "onnx" else "export",
+            ),
         )
     output_dir = safe_path(output_dir)
+    if bundle_format == "onnx":
+        from nkululeko.onnx_bundle import export_onnx_bundle
+
+        export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type)
+        print(f"ONNX bundle exported to: {output_dir}")
+        return output_dir
     audeer.mkdir(output_dir)
     util.debug(f"exporting bundle to: {output_dir}")
 
@@ -255,8 +285,9 @@ def export_bundle(config_file, output_dir=None):
     if model_data[:4] == b"PK\x03\x04":
         util.error(
             f"Model '{model_type}' at {model_path} is a torch-saved model, "
-            "which the bundle format does not support. Only plain pickle "
-            "models (e.g. svm, xgb, knn) can be exported as a bundle."
+            "which the native bundle format does not support. Only plain "
+            "pickle models (e.g. svm, xgb, knn) can be exported as a native "
+            "bundle. For mlp and mlp_reg use --format onnx."
         )
     try:
         pickle.loads(model_data)
@@ -350,10 +381,18 @@ def main():
     parser.add_argument(
         "--output",
         default=None,
-        help="Output directory for the bundle. Defaults to <root>/<name>/export.",
+        help="Output directory for the bundle. Defaults to <root>/<name>/export "
+        "(export_onnx for ONNX bundles).",
+    )
+    parser.add_argument(
+        "--format",
+        default="native",
+        choices=["native", "onnx"],
+        help="native: pickle files, for nkululeko only (default). onnx: "
+        "pickle-free, for any ONNX Runtime application.",
     )
     args = parser.parse_args()
-    export_bundle(args.config, args.output)
+    export_bundle(args.config, args.output, args.format)
 
 
 if __name__ == "__main__":

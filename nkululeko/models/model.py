@@ -1,5 +1,6 @@
 # model.py
 import ast
+import os
 import pickle
 import random
 
@@ -744,26 +745,29 @@ class Model(ContextAware):
 
     # next function exports the model to onnx
     def export_onnx(self, onnx_path, input_shape=None):
-        """Export the trained sklearn model to ONNX format.
+        """Export the trained model to ONNX format.
+
+        This is the bare model: it expects features that are already scaled,
+        and returns class ids. For a self-contained export use
+        ``python -m nkululeko.bundle --format onnx``.
 
         Args:
             onnx_path (str): Path to save the ONNX model.
             input_shape (tuple, optional): Shape of the input features. If None, inferred from feats_train.
         """
-        from skl2onnx import convert_sklearn
-        from skl2onnx.common.data_types import FloatTensorType
-
-        if not hasattr(self, "clf"):
-            self.util.error("No trained model found to export.")
-            return
-
-        if input_shape is None:
-            n_features = self.feats_train.shape[1]
-            initial_type = [("input", FloatTensorType([None, n_features]))]
-        else:
-            initial_type = [("input", FloatTensorType(input_shape))]
-
-        onnx_model = convert_sklearn(self.clf, initial_types=initial_type)
-        with open(audeer.path(onnx_path), "wb") as f:
+        onnx_model = self._to_onnx(input_shape or [None, self.feats_train.shape[1]])
+        onnx_path = audeer.path(onnx_path)
+        audeer.mkdir(os.path.dirname(onnx_path))
+        with open(onnx_path, "wb") as f:
             f.write(onnx_model.SerializeToString())
         self.util.debug(f"Model exported to ONNX at {onnx_path}")
+
+    def _to_onnx(self, input_shape):
+        """Convert the bare model, overridden by models without a ``clf``."""
+        from nkululeko.onnx_export import sklearn_to_onnx
+
+        if self.is_ann():
+            self.util.error(f"ONNX export is not supported for model {self.name}.")
+        if not hasattr(self, "clf"):
+            self.util.error("No trained model found to export.")
+        return sklearn_to_onnx(self.clf, input_shape)

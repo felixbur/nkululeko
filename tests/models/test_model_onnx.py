@@ -111,7 +111,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured["initial_types"] = initial_types
             m = MagicMock()
             m.SerializeToString.return_value = b""
@@ -138,7 +138,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured["initial_types"] = initial_types
             m = MagicMock()
             m.SerializeToString.return_value = b""
@@ -185,7 +185,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured_clf["clf"] = clf
             m = MagicMock()
             m.SerializeToString.return_value = b""
