@@ -99,6 +99,14 @@ def _load_bundle(bundle_dir):
     with open(manifest_path, "r") as f:
         manifest = json.load(f)
 
+    if manifest.get("format") == "onnx":
+        from nkululeko.onnx_bundle import BundleError, load_onnx_bundle
+
+        try:
+            return load_onnx_bundle(bundle_dir, manifest)
+        except BundleError as e:
+            _fail(f"invalid ONNX bundle {bundle_dir}: {e}")
+
     # SECURITY: the artifacts below are loaded with pickle, which can execute
     # arbitrary code during unpickling. Only run inference on bundles obtained
     # from sources you trust.
@@ -194,6 +202,13 @@ def _extract_features(files, bundle, util):
     """
     from nkululeko.feature_extractor import FeatureExtractor
 
+    omitted = bundle["manifest"].get("features", {}).get("omitted_settings")
+    if omitted:
+        _fail(
+            f"the bundle does not contain the feature settings {omitted}, "
+            "features can't be extracted like in training"
+        )
+
     # Build a segmented-index DataFrame for the files
     abs_files = [os.path.abspath(f) for f in files]
     idx = audformat.segmented_index(
@@ -225,6 +240,14 @@ def _predict_from_bundle(feats, bundle, util):
     Returns:
         pd.DataFrame with prediction columns.
     """
+    if "onnx_session" in bundle:
+        from nkululeko.onnx_bundle import BundleError, predict_onnx
+
+        try:
+            return predict_onnx(feats, bundle)
+        except BundleError as e:
+            _fail(str(e))
+
     model_clf = bundle["model_clf"]
     scaler = bundle["scaler"]
     label_encoder = bundle["label_encoder"]

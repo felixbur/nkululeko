@@ -264,6 +264,11 @@ class MLP_Reg_model(Model):
     def store(self):
         torch.save(self.model.state_dict(), self.store_path)
 
+    def _to_onnx(self, input_shape):
+        from nkululeko.onnx_export import mlp_to_onnx
+
+        return mlp_to_onnx(self.model, input_shape[1], is_classifier=False)
+
     def load(self, run, epoch):
         self.set_id(run, epoch)
         dir = self.util.get_path("model_dir")

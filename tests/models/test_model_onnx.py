@@ -60,7 +60,7 @@ def trained_model(model_class):
     feats_train = pd.DataFrame(rng.random((4, 5)))
     feats_test = pd.DataFrame(rng.random((2, 5)))
     model = model_class(df_train, df_test, feats_train, feats_test)
-    model.clf = MagicMock()
+    model.clf = MagicMock(spec=["predict_proba"])
     return model
 
 
@@ -111,7 +111,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured["initial_types"] = initial_types
             m = MagicMock()
             m.SerializeToString.return_value = b""
@@ -138,7 +138,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured["initial_types"] = initial_types
             m = MagicMock()
             m.SerializeToString.return_value = b""
@@ -185,7 +185,7 @@ class TestExportOnnx:
 
         mocks, fake_skl2onnx, _ = _onnx_mocks()
 
-        def capture_convert(clf, initial_types):
+        def capture_convert(clf, initial_types, **kwargs):
             captured_clf["clf"] = clf
             m = MagicMock()
             m.SerializeToString.return_value = b""

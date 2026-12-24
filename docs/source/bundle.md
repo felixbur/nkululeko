@@ -14,6 +14,8 @@ A bundle directory contains everything needed for inference:
 - `feature_schema.json` — feature column names and dimensions
 - `README.md` — human-readable description
 
+This is the *native* format, which only Nkululeko can read. To run a model without Nkululeko, scikit-learn or PyTorch, or to publish it, export an [ONNX bundle](#onnx-bundles), which contains no pickle files.
+
 ## Tutorial: Polish Emotion Recognition Bundle
 
 This tutorial walks through training a model on the Polish emotion recognition dataset, exporting it as a bundle, and using the bundle for inference on new audio files.
@@ -165,10 +167,159 @@ results = infer_from_bundle(
 print(results)
 ```
 
+## ONNX bundles
+
+An ONNX bundle holds the model as an [ONNX](https://onnx.ai) graph. It needs ONNX Runtime, but neither the training frameworks nor pickle, which can execute code when a file from an unknown source is loaded.
+
+```bash
+pip install nkululeko[onnx]
+python3 -m nkululeko.bundle --config exp.ini --format onnx --output ./my_onnx_bundle
+```
+
+Without `--output`, the bundle is saved to `<root>/<name>/export_onnx/`. The training config needs `[EXP] save = True` and `[MODEL] save = True`, as for native bundles.
+
+```
+my_onnx_bundle/
+├── manifest.json
+├── model.onnx
+├── feature_schema.json
+├── inference.ini
+└── README.md
+```
+
+`nkululeko.infer` reads ONNX bundles in the same way as native ones:
+
+```bash
+python3 -m nkululeko.infer ./my_onnx_bundle --file /path/to/audio.wav
+```
+
+The format is shared with [Sherox](https://github.com/bagustris/sherox), a tool to run models without Nkululeko (see [sherox#20](https://github.com/bagustris/sherox/issues/20)).
+
+### What is supported
+
+| | Supported | Refused, with an error |
+|---|---|---|
+| Classification | `svm`, `xgb`, `knn`, `tree`, `bayes`, `mlp` | all others, e.g. `gmm`, `cnn`, `lstm`, `finetune` |
+| Regression | `svr`, `xgr`, `knn_reg`, `tree_reg`, `lin_reg`, `mlp_reg` | all others |
+| `[FEATS] scale` | `standard`, `robust`, `minmax`, `maxabs`, none | `speaker`, `bins`, `normalizer`, `powertransformer`, `quantiletransformer` |
+| `[MODEL] nan_strategy` | `zero`, `drop` | `mean`, `median` (the fill values are not stored) |
+| `[FEATS] nan_strategy`, for `praat`, `voicesauce` and `import` | `zero`, `drop` | `mean`, `median` |
+
+Before writing the bundle, the exporter predicts up to 256 training samples with both the trained model and the graph. If the results differ by more than 0.0001, or a predicted class differs, it stops and writes nothing. This is currently the case for `knn` with `KNN_weights = distance`, which the converter does not reproduce.
+
+For `knn` and `knn_reg`, a sample can have several training samples at exactly the same distance, for example if the training data contains duplicates. ONNX Runtime and scikit-learn may then choose different neighbours, so that single predictions differ.
+
+For `svm`, the predicted class is not always the most probable one: scikit-learn estimates the probabilities separately from the decision. The graph therefore has a second output `label` with the class that the experiment reports.
+
+The features are not part of the graph: another tool has to extract them exactly like Nkululeko, or get them ready-made. The bundle works with any feature type that yields one vector per sample. The complete path from audio file to prediction was tested with openSMILE (`os`). If a feature setting is a path on your computer (e.g. `wav2vec2.model = /data/my_model`), it is left out, listed as `omitted_settings`, and `nkululeko.infer` refuses to extract features.
+
+### The manifest
+
+An example for a classifier with three classes, shortened:
+
+```json
+{
+  "bundle_version": "2.0",
+  "format": "onnx",
+  "nkululeko_version": "1.14.13",
+  "task": "classification",
+  "target": "emotion",
+  "model_type": "svm",
+  "artifacts": {
+    "model": "model.onnx",
+    "feature_schema": "feature_schema.json",
+    "inference_config": "inference.ini"
+  },
+  "checksums": {"model.onnx": "fd25d2...", "feature_schema.json": "251a74...", "inference.ini": "14793e..."},
+  "classes": [
+    {"id": 0, "label": "anger"},
+    {"id": 1, "label": "fear"},
+    {"id": 2, "label": "neutral"}
+  ],
+  "labels": ["anger", "neutral", "fear"],
+  "features": {
+    "type": ["os"], "set": "eGeMAPSv02", "level": "functionals", "scale": "standard",
+    "sampling_rate": 16000, "extractor_versions": {"opensmile": "2.6.0"}
+  },
+  "onnx": {
+    "opset": {"ai.onnx.ml": 1, "": 9},
+    "ir_version": 8,
+    "input": {"name": "input", "dtype": "float32", "shape": [null, 88]},
+    "outputs": [
+      {"name": "probabilities", "role": "probabilities", "kind": "tensor", "dtype": "float32", "shape": [null, 3]},
+      {"name": "label", "role": "label", "kind": "tensor", "dtype": "int64", "shape": [null]}
+    ]
+  },
+  "prediction": {"source": "label", "output": "label"},
+  "preprocessing": {"input_stage": "raw", "embedded": ["standard", "impute_zero"], "external": [], "nan": "graph"},
+  "tolerance": {"atol": 0.0001, "rtol": 0.0001}
+}
+```
+
+To predict with a bundle:
+
+1. Check `format` and the major number of `bundle_version`, and compare the SHA-256 `checksums`. They detect damaged files, not a malicious sender.
+2. Arrange the features by name in the order of `columns` in `feature_schema.json`. Missing features are an error, do not replace them by zeros. If two feature types have the same column names, the repeated ones are numbered in the order of the features, e.g. `0`, `0.1`, `0.2`.
+3. Pass them as float32, **without scaling** (`input_stage` is `raw`). `null` in a shape is the batch size. NaN is allowed: the graph scales first and then replaces NaN by zero. Infinite values are not allowed.
+4. Take the prediction from the output `prediction.output`, depending on `prediction.source`:
+
+   | `source` | Used for | Prediction |
+   |---|---|---|
+   | `label` | `svm` | The output is the `id` of the predicted class in `classes`. |
+   | `argmax` | all other classifiers | The index of the largest probability is the position in `classes`. |
+   | `value` | regression | The output is the predicted value, its shape is `[null, 1]`. |
+
+   The columns of `probabilities` have the order of `classes`. Do not use `labels` for this, it has the order of the config file.
+
+If `target_divide_by` is present, the regression model was trained with a divided target; multiply its output by this number to get the original scale. `nkululeko.infer` does not do this: like the experiment, it reports the divided value, for native and for ONNX bundles.
+
+`features.sampling_rate` is the sampling rate of the training files, or `null` if it is unknown or not the same for all (for more than 1000 files, only a part is checked). openSMILE and Praat features depend on it, because they are computed without resampling.
+
+`features`, `labels`, `tolerance` and `onnx.exporter` are for information. New keys may be added in later versions, so ignore unknown ones.
+
+With ONNX Runtime alone:
+
+```python
+import json
+import numpy as np
+import onnxruntime
+
+with open("my_onnx_bundle/manifest.json") as f:
+    manifest = json.load(f)
+session = onnxruntime.InferenceSession("my_onnx_bundle/model.onnx")
+features = np.zeros((2, 88), dtype=np.float32)  # your features
+prediction = manifest["prediction"]
+output = session.run([prediction["output"]], {manifest["onnx"]["input"]["name"]: features})[0]
+classes = manifest["classes"]
+if prediction["source"] == "label":
+    labels = {c["id"]: c["label"] for c in classes}
+    print([labels[i] for i in output.tolist()])
+elif prediction["source"] == "argmax":
+    print([classes[i]["label"] for i in output.argmax(axis=1)])
+else:
+    print(output[:, 0])
+```
+
+### Sharing on Hugging Face
+
+Upload the files of the bundle directory to the top level of a model repository:
+
+```bash
+hf upload <user>/<model> ./my_onnx_bundle
+```
+
+Before that, add to `README.md`:
+
+- the license of the model, also as `license:` in the [model card metadata](https://huggingface.co/docs/hub/model-cards). Check that the licenses of the training data and of a pretrained feature extractor allow sharing.
+- the training data, the intended use, and the results on test data.
+- for a pretrained feature extractor, the revision of its checkpoint, which the manifest does not contain.
+
+The bundle has no training data or file names, but for `svm`, `svr`, `knn` and `knn_reg` the graph contains feature vectors of training samples.
+
 ## Notes
 
 - The bundle is self-contained and does not require the original training data or configuration.
 - Feature extraction is performed automatically during inference using the same settings used during training.
-- The bundle can be shared across machines as long as the same Python and nkululeko versions are available (check `manifest.json` for version info).
+- A native bundle can be shared across machines as long as the same Python and nkululeko versions are available (check `manifest.json` for version info).
 - For the Polish dataset, the labels are: `anger`, `neutral`, `fear`.
 - Set `[EXP] save = True` and `[MODEL] save = True` in your training config before exporting.

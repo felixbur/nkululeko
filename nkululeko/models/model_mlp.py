@@ -262,8 +262,10 @@ class MLPModel(Model):
     def store(self):
         torch.save(self.model.state_dict(), self.store_path)
 
-    def store_as_onnx(self):
-        pass
+    def _to_onnx(self, input_shape):
+        from nkululeko.onnx_export import mlp_to_onnx
+
+        return mlp_to_onnx(self.model, input_shape[1], is_classifier=True)
 
     def load(self, run, epoch):
         self.set_id(run, epoch)

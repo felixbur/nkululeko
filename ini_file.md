@@ -80,7 +80,7 @@ General experiment settings: paths, naming, run count, and output options.
   * traindevtest = False
 * **sample_selection**: select the samples to process (e.g. for augmentation, re-sampling, etc.): either *train*, *test*, or *all*. `nkululeko.resample` additionally accepts *dev*, and includes the dev split in *all*, when `traindevtest = True` gave a separate dev set.
   * sample_selection = all
-* **export_onnx** = export the best trained model in [ONNX format](https://github.com/onnx/onnx).
+* **export_onnx** = export the best trained model in [ONNX format](https://github.com/onnx/onnx): *True* to store it in the model directory, or the path of the file to write. Works for scikit-learn and XGBoost models, *mlp* and *mlp_reg*, and needs `pip install nkululeko[onnx]` and `MODEL.save = True`. This is the bare model, which expects features that are already scaled; to get the scaling, feature names and labels as well, use an [ONNX bundle](docs/source/bundle.md#onnx-bundles).
   * export_onnx = False
 
 

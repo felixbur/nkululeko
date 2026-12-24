@@ -56,6 +56,12 @@ setup(
             "torchvision",
             "torchaudio",
         ],
+        "onnx": [
+            "onnx>=1.14.0",
+            "onnxmltools>=1.12.0",
+            "onnxruntime>=1.15.0",
+            "skl2onnx>=1.16.0",
+        ],
         "spotlight": [
             "renumics-spotlight>=1.6.13",
             "sliceguard>=0.0.35",
