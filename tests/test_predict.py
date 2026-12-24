@@ -1117,6 +1117,44 @@ class TestLoadResumableRows:
         assert done is None
         assert len(remaining) == 1
 
+    def test_failed_rows_are_tried_again(self, tmp_path):
+        """A file without a prediction must not count as done (GH #538)."""
+        from nkululeko.predict import _build_segmented_df, _load_resumable_rows
+
+        wavs = [str(tmp_path / f"{name}.wav") for name in "abc"]
+        for wav in wavs:
+            _write_silent_wav(wav)
+        seg_df = _build_segmented_df(wavs)
+        seg_df["speaker"] = ["x", "y", None]
+        previous = seg_df.copy()
+        previous["anger"] = [0.9, np.nan, 0.2]
+        previous["predicted"] = ["anger", np.nan, "fear"]
+        out_path = tmp_path / "out.csv"
+        previous.to_csv(out_path)
+
+        done, remaining = _load_resumable_rows(
+            str(out_path), seg_df, False, MagicMock()
+        )
+
+        assert list(done["predicted"]) == ["anger", "fear"]
+        assert list(remaining.index.get_level_values("file")) == [wavs[1]]
+
+    def test_only_failed_rows(self, tmp_path):
+        from nkululeko.predict import _build_segmented_df, _load_resumable_rows
+
+        wav = tmp_path / "a.wav"
+        _write_silent_wav(wav)
+        seg_df = _build_segmented_df([str(wav)])
+        out_path = tmp_path / "out.csv"
+        seg_df.assign(predicted=np.nan).to_csv(out_path)
+
+        done, remaining = _load_resumable_rows(
+            str(out_path), seg_df, False, MagicMock()
+        )
+
+        assert done is None
+        assert len(remaining) == 1
+
     def test_restart_removal_failure_warns(self, tmp_path, monkeypatch):
         """If the stale file can't be removed, warn -- don't fail silently
         into the append-after-old-rows corruption this is meant to prevent."""
@@ -1578,6 +1616,29 @@ class TestPredictWithModel:
         assert len(on_disk) == 2
         wav2_row = on_disk.loc[on_disk.index.get_level_values("file") == str(wav2)]
         assert len(wav2_row) == 1
+
+    @pytest.mark.parametrize("newer", [True, False])
+    def test_resume_warns_if_the_model_is_newer(self, monkeypatch, tmp_path, newer):
+        """The rows in --outfile may be from an older model (GH #538)."""
+        from nkululeko import predict as predict_mod
+
+        wav = tmp_path / "one.wav"
+        _write_silent_wav(wav)
+        seg_df, util, _ = _setup_predict_with_model_env(monkeypatch, tmp_path, [wav])
+        out_path = tmp_path / "out.csv"
+        seg_df.assign(predicted="0").to_csv(out_path)
+        experiment = tmp_path / "whatever"
+        experiment.touch()
+        written = out_path.stat().st_mtime
+        experiment_time = written + (60 if newer else -60)
+        os.utime(experiment, (experiment_time, experiment_time))
+
+        predict_mod._predict_with_model(
+            seg_df, argparse.Namespace(), util, out_path=str(out_path)
+        )
+
+        warnings = [str(call) for call in util.warn.call_args_list]
+        assert any("--restart" in text for text in warnings) == newer
 
     def test_restart_flag_ignores_existing_outfile(self, monkeypatch, tmp_path):
         """--restart must recompute every row, not just the missing ones."""
