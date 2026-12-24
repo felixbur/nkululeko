@@ -54,8 +54,8 @@ def _get_scaler_obj(expr):
 def _feature_settings(util, feats_type):
     """Collect the [FEATS] options needed to extract the same features again.
 
-    These are set, level and pooling, and the options of the used feature
-    types, e.g. wavlm.layer for wavlm-base.
+    These are set, level, pooling and nan_strategy, and the options of the used
+    feature types, e.g. wavlm.layer for wavlm-base.
     """
     prefixes = {ft.split("-")[0] for ft in feats_type}
     if "audmodel" in prefixes:
@@ -67,7 +67,8 @@ def _feature_settings(util, feats_type):
         settings["level"] = util.config_val("FEATS", "level", "functionals")
     for key, value in util.config["FEATS"].items():
         prefix, dot, _ = key.partition(".")
-        if key in ("set", "level", "pooling") or (dot and prefix in prefixes):
+        general = key in ("set", "level", "pooling", "nan_strategy")
+        if general or (dot and prefix in prefixes):
             settings[key] = value
     return settings
 

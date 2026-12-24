@@ -153,6 +153,7 @@ class TestFeatureSettings:
                 {"wav2vec2.model": "org/other", "wav2vec2.layer": "2"},
             ),
             (["audmodel"], {"wav2vec2.layer": "2"}, {"wav2vec2.layer": "2"}),
+            (["praat"], {"nan_strategy": "mean"}, {"nan_strategy": "mean"}),
             # options of feature types that are not used
             (["praat"], {"wavlm.layer": "6", "bert.model": "/home/me/bert"}, {}),
         ],
