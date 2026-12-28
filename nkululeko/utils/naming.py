@@ -5,6 +5,12 @@ import math
 import os
 import re
 
+from nkululeko.utils.targets import (
+    MULTI_HEAD_MODEL_TYPES,
+    configured_targets,
+    get_target_weights,
+)
+
 # MODEL.type values backed by an artificial neural network (see
 # Model.is_ann() and the model_type "ann"/"finetuned" tags set by these
 # models' __init__). All of them read MODEL.loss (mlp/cnn/lstm via the shared
@@ -171,7 +177,7 @@ class NamingMixin:
             # Configuration-controlled and used verbatim in filesystem
             # paths below; sanitize so a stray "/" or ".." can't escape
             # the configured output directory or break a path join.
-            return self.safe_filename_component(res_name)
+            return self.safe_filename_component(res_name) + self._get_task_suffix()
         trains_val = self.config_val("DATA", "trains", False)
         if only_train and trains_val:
             ds = "-".join(ast.literal_eval(self.config["DATA"]["trains"]))
@@ -185,8 +191,39 @@ class NamingMixin:
         return return_string.replace("__", "_")
 
     def get_target_name(self):
-        """Get a string as name from all target sets that are used."""
-        return self.config["DATA"]["target"]
+        """Get a string as name from all target sets that are used.
+
+        Several targets are joined with "+". In the context of one target of
+        such an experiment (ExperimentContext.for_target), that target is
+        appended, so its files are separate from those of the other targets
+        and of single-target runs.
+        """
+        try:
+            targets = configured_targets(self.config)
+        except ValueError:
+            targets = []
+        if len(targets) < 2:
+            return self.config["DATA"]["target"]
+        name = "+".join(self.safe_filename_component(t) for t in targets)
+        return name + self._get_task_suffix()
+
+    def _get_task_suffix(self):
+        """'_<target>' in the context of one of several targets, else ''."""
+        task = getattr(getattr(self, "context", None), "task", None)
+        return f"_{self.safe_filename_component(task)}" if task else ""
+
+    def _get_target_weights_suffix(self):
+        """'_tw-1-0p5' if a multi-target model has MODEL.target_weights that
+        are not all 1, so those runs don't share result/checkpoint paths."""
+        if self.get_model_type() not in MULTI_HEAD_MODEL_TYPES:
+            return ""
+        targets = configured_targets(self.config)
+        if len(targets) < 2:
+            return ""
+        weights = get_target_weights(self, targets)
+        if all(w == 1 for w in weights):
+            return ""
+        return "_tw-" + "-".join(f"{w:g}".replace(".", "p") for w in weights)
 
     def get_model_type(self):
         try:
@@ -448,6 +485,7 @@ class NamingMixin:
         return_string += self._get_sam_suffix()
         return_string += self._get_domain_balanced_suffix()
         return_string += self._get_rawboost_suffix()
+        return_string += self._get_target_weights_suffix()
         return_string += self._get_aug_suffix()
         return return_string
 

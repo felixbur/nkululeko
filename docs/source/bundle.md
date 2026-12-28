@@ -151,6 +151,8 @@ Example output for a single file:
 /path/to/audio.wav    predicted: anger
 ```
 
+If the experiment has [several targets](ini_file.md), each of them has these columns with its name in front, e.g. `emotion_anger`, `emotion_predicted` and `gender_predicted`.
+
 When using `--outfile`, results are saved as a CSV file with an audformat segmented index.
 
 ## Programmatic API
@@ -201,6 +203,7 @@ The format is shared with [Sherox](https://github.com/bagustris/sherox), a tool 
 |---|---|---|
 | Classification | `svm`, `xgb`, `knn`, `tree`, `bayes`, `mlp` | all others, e.g. `gmm`, `cnn`, `lstm`, `finetune` |
 | Regression | `svr`, `xgr`, `knn_reg`, `tree_reg`, `lin_reg`, `mlp_reg` | all others |
+| `[DATA] target` | one target | several targets |
 | `[FEATS] scale` | `standard`, `robust`, `minmax`, `maxabs`, none | `speaker`, `bins`, `normalizer`, `powertransformer`, `quantiletransformer` |
 | `[MODEL] nan_strategy` | `zero`, `drop` | `mean`, `median` (the fill values are not stored) |
 | `[FEATS] nan_strategy`, for `praat`, `voicesauce` and `import` | `zero`, `drop` | `mean`, `median` |
@@ -321,5 +324,7 @@ The bundle has no training data or file names, but for `svm`, `svr`, `knn` and `
 - The bundle is self-contained and does not require the original training data or configuration.
 - Feature extraction is performed automatically during inference using the same settings used during training.
 - A native bundle can be shared across machines as long as the same Python and nkululeko versions are available (check `manifest.json` for version info).
+- Models of type `mlp` and `mlp_reg` need `--format onnx`, except if they were trained on several targets.
+- Models that were trained on several targets need the native format, the default.
 - For the Polish dataset, the labels are: `anger`, `neutral`, `fear`.
 - Set `[EXP] save = True` and `[MODEL] save = True` in your training config before exporting.

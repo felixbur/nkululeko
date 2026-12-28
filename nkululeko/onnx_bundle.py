@@ -30,6 +30,7 @@ from nkululeko.bundle import (
 )
 from nkululeko.utils.files import safe_path
 from nkululeko.utils.sequences import is_sequence
+from nkululeko.utils.targets import get_multi_targets
 
 BUNDLE_VERSION = "2.0"
 CLASSIFIERS = ("svm", "xgb", "knn", "tree", "bayes", "mlp")
@@ -83,6 +84,12 @@ class BundleError(ValueError):
 
 def _check_supported(util, model_type, feats_type, scale_type, scaler_feats, feats):
     """Stop with an error if the experiment can't be represented faithfully."""
+    targets = get_multi_targets(util.context)
+    if targets:
+        util.error(
+            f"ONNX bundles do not support several targets ({', '.join(targets)}). "
+            "Use the native format."
+        )
     supported = CLASSIFIERS if util.exp_is_classification() else REGRESSORS
     if model_type not in supported:
         util.error(
