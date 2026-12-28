@@ -149,6 +149,8 @@ Example output for a single file:
 /path/to/audio.wav    predicted: anger
 ```
 
+If the experiment has [several targets](ini_file.md), each of them has these columns with its name in front, e.g. `emotion_anger`, `emotion_predicted` and `gender_predicted`.
+
 When using `--outfile`, results are saved as a CSV file with an audformat segmented index.
 
 ## Programmatic API
@@ -170,5 +172,6 @@ print(results)
 - The bundle is self-contained and does not require the original training data or configuration.
 - Feature extraction is performed automatically during inference using the same settings used during training.
 - The bundle can be shared across machines as long as the same Python and nkululeko versions are available (check `manifest.json` for version info).
+- Models of type `mlp` and `mlp_reg` can only be bundled if they were trained on several targets.
 - For the Polish dataset, the labels are: `anger`, `neutral`, `fear`.
 - Set `[EXP] save = True` and `[MODEL] save = True` in your training config before exporting.

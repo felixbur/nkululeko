@@ -14,6 +14,7 @@ from nkululeko.filter_data import DataFilter
 from nkululeko.plots import Plots
 from nkululeko.reporting.report_item import ReportItem
 from nkululeko.utils.dataframe import latest_source_csv_mtime, should_reuse_split
+from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
 
@@ -147,8 +148,12 @@ class Dataset(ContextAware):
             columns = ast.literal_eval(columns)
         else:
             columns = []
-        # Probe for standard columns, handling missing schemas gracefully
-        for col in [COL_AGE, COL_SEX, COL_SPEAKER]:
+        # Probe for standard columns, handling missing schemas gracefully;
+        # with several targets, this database may lack any but the first one
+        probed = [COL_AGE, COL_SEX, COL_SPEAKER]
+        for target in get_multi_targets(self.context)[1:]:
+            probed.append(self._check_original_target(target))
+        for col in probed:
             if col not in columns:
                 try:
                     df = db.get(col)
@@ -159,6 +164,35 @@ class Dataset(ContextAware):
                     pass
         self.util.debug(f"{self.name}: loading columns: {columns}")
         return columns
+
+    def _prepare_targets(self, df):
+        """With several targets, drop the samples without a label for the
+        first one. Does nothing for a single target.
+
+        The others are only there to help with the first one, so they may lack
+        labels: for some samples, or for a whole database. In that case the
+        column is added after the split (Datasplitter), because the split must
+        not depend on the other targets, e.g. on an empty speaker column.
+        """
+        targets = get_multi_targets(self.context)
+        if not targets or df.shape[0] == 0:
+            return df
+        if self.target not in df.columns:
+            self.util.error(
+                f"{self.name}: no column for the target '{self.target}', found: "
+                f"{list(df.columns)}"
+            )
+        labeled = df[self.target].notna()
+        if not labeled.all():
+            self.util.warn(
+                f"{self.name}: dropped {(~labeled).sum()} of {df.shape[0]} samples "
+                f"without a label for '{self.target}'"
+            )
+        df = df[labeled].copy()
+        for target in targets[1:]:
+            if target not in df.columns:
+                self.util.warn(f"{self.name}: no labels for target '{target}'")
+        return df
 
     def _report_load(self):
         speaker_num = 0
@@ -264,10 +298,21 @@ class Dataset(ContextAware):
     def prepare(self):
         # ensure segmented index
         self.df = self.util.make_segmented_index(self.df)
+        self.df = self._prepare_targets(self.df)
         self.util.copy_flags(self, self.df)
         # check the type of numeric targets
         if not self.util.exp_is_classification():
             self.df[self.target] = self.df[self.target].astype(float)
+            for target in get_multi_targets(self.context)[1:]:
+                if target not in self.df.columns:
+                    continue
+                try:
+                    self.df[target] = self.df[target].astype(float)
+                except ValueError as e:
+                    self.util.error(
+                        f"{self.name}: target '{target}' is not numeric, but all "
+                        f"targets of a regression experiment must be: {e}"
+                    )
         # add duration
         if "duration" not in self.df:
             start = self.df.index.get_level_values(1)
@@ -286,7 +331,12 @@ class Dataset(ContextAware):
         # changed) and silently includes A's unfiltered rows in it.
         all_dataset_names = ast.literal_eval(self.util.config["DATA"]["databases"])
         source_mtime = latest_source_csv_mtime(all_dataset_names, self.util)
-        if should_reuse_split(self.util, self.context.split3, source_mtime=source_mtime):
+        if should_reuse_split(
+            self.util,
+            self.context.split3,
+            source_mtime=source_mtime,
+            targets=get_multi_targets(self.context),
+        ):
             # A cached train/dev/test split is about to be reused verbatim
             # (see Datasplitter.fill_train_and_tests). Filtering self.df
             # here -- especially limit_samples/limit_speakers, which pick a
@@ -318,8 +368,14 @@ class Dataset(ContextAware):
             self.name, "rename_speakers", False
         ):
             # we might need to append the database name to all speakers in case other databases have the same speaker names
-            self.df.speaker = self.df.speaker.astype(str)
-            self.df.speaker = self.df.speaker.apply(lambda x: self.name + x)
+            no_speaker = self.df.speaker.isna()
+            # (not with astype(str), which keeps missing values since pandas 3)
+            self.df.speaker = self.df.speaker.astype(object).map(
+                lambda x: f"{self.name}{x}"
+            )
+            if COL_SPEAKER in get_multi_targets(self.context):
+                # a missing speaker is not a class to be learned
+                self.df.loc[no_speaker, COL_SPEAKER] = np.nan
 
         # check if the target variable should be reversed
         def reverse_array(d, max):
@@ -980,13 +1036,18 @@ class Dataset(ContextAware):
             if self.util.is_dict_with_string_values(mapping):
                 df = self.util.map_labels(df, target, mapping)
                 # remove any exiting nan values after mapping
-                df = df.dropna()
+                if get_multi_targets(self.context):
+                    df = df.dropna(subset=[target])
+                else:
+                    df = df.dropna()
                 self.util.debug(f"{self.name}: mapped {mapping}")
             else:
                 # mappings should be a dictionary of dictionaries (with mappings)
                 for key in mapping.keys():
                     mapping_tar = mapping[key]
                     df = self.util.map_labels(df, key, mapping_tar)
+                    if key == target and get_multi_targets(self.context):
+                        df = df.dropna(subset=[target])
                     self.util.debug(
                         f"{self.name}: for column {key} mapped {mapping_tar}"
                     )
