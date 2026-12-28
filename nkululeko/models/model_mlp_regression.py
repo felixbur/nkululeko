@@ -18,6 +18,23 @@ from nkululeko.optimizers import get_optimizer
 from nkululeko.reporting.reporter import Reporter
 
 
+def get_regression_criterion(util):
+    """The loss function set as MODEL.loss for a regression model."""
+    criterion = util.config_val("MODEL", "loss", "mse")
+    if criterion == "mse":
+        loss = torch.nn.MSELoss()
+    elif criterion == "mae":
+        loss = torch.nn.L1Loss()
+    elif criterion == "1-ccc":
+        loss = ConcordanceCorCoeff()
+    elif criterion == "1-pcc":
+        loss = PearsonCorCoeff()
+    else:
+        util.error(f"unknown loss function: {criterion}")
+    util.debug(f"training model with {criterion} loss function")
+    return loss
+
+
 class MLP_Reg_model(Model):
     """MLP = multi layer perceptron"""
 
@@ -32,18 +49,7 @@ class MLP_Reg_model(Model):
         labels = self.context.labels
         self.class_num = len(labels)
         # set up loss criterion
-        criterion = self.util.config_val("MODEL", "loss", "mse")
-        if criterion == "mse":
-            self.criterion = torch.nn.MSELoss()
-        elif criterion == "mae":
-            self.criterion = torch.nn.L1Loss()
-        elif criterion == "1-ccc":
-            self.criterion = ConcordanceCorCoeff()
-        elif criterion == "1-pcc":
-            self.criterion = PearsonCorCoeff()
-        else:
-            self.util.error(f"unknown loss function: {criterion}")
-        self.util.debug(f"training model with {criterion} loss function")
+        self.criterion = get_regression_criterion(self.util)
         # set up activation function
         activation, act_func = self._get_activation()
         self.util.debug(f"using activation function: {act_func}")
