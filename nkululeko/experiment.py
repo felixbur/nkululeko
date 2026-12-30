@@ -885,6 +885,7 @@ class Experiment:
         self.context = context
         self.context.labels = self.labels
         self._restore_targets()
+        self._keep_praat_corpus_features()
 
     def _restore_targets(self):
         """Give the context what models for several targets need, after the
@@ -893,6 +894,16 @@ class Experiment:
             self.context.target = self.target
             self.context.label_encoder = getattr(self, "label_encoder", None)
             self.context.label_encoders = getattr(self, "label_encoders", None)
+
+    def _keep_praat_corpus_features(self):
+        """Extract the praat features the loaded model was trained with."""
+        # not self.util: it was loaded as well and has the config of the training
+        feats_type = self.context.config.get("FEATS", "type", fallback="")
+        if self.feats_train is not None and "praat" in feats_type:
+            from nkululeko.feat_extract.feats_praat import keep_corpus_features
+
+            columns = self.feats_train.columns
+            keep_corpus_features(self.context, self.util, columns)
 
     def save(self, filename):
         if self.runmgr.modelrunner.model.is_ann():
