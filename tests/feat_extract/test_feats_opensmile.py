@@ -1,3 +1,4 @@
+import configparser
 from unittest.mock import patch
 
 import numpy as np
@@ -6,6 +7,8 @@ import pytest
 
 from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.feat_extract.feats_opensmile import Opensmileset
+from nkululeko.utils.errors import NkululukoError
+from nkululeko.utils.util import Util
 
 
 class DummyUtil:
@@ -25,7 +28,7 @@ class DummyUtil:
     def debug(self, msg):
         pass
 
-    def warning(self, msg):
+    def warn(self, msg):
         pass
 
     def error(self, msg):
@@ -181,3 +184,42 @@ def test_filter(mock_init, sample_data_df, mock_config):
         assert not result.empty
         assert result.shape[0] == 3
         assert result.shape[1] == 1
+
+
+def _real_extractor(tmp_path, data_df, **feats):
+    """Create the extractor with the real Util, which DummyUtil can't stand in for."""
+    config = configparser.ConfigParser()
+    config["EXP"] = {"root": str(tmp_path), "name": "exp"}
+    config["DATA"] = {"databases": "['db']"}
+    config["FEATS"] = {"type": "['os']", **feats}
+    config["MODEL"] = {"type": "svm"}
+    with use_context(ExperimentContext(config=config)):
+        return Opensmileset("test", data_df, "os")
+
+
+def test_unlisted_feature_set_warns_and_works(tmp_path, sample_data_df):
+    """emobase is a valid set, but not in AVAILABLE_FEATURE_SETS (#511)."""
+    with patch.object(Util, "warn") as warn:
+        extractor = _real_extractor(tmp_path, sample_data_df, set="emobase")
+
+    assert "Feature set 'emobase' might not be supported" in warn.call_args.args[0]
+    assert extractor.extract_sample(np.random.rand(16000), 16000).shape == (1, 988)
+
+
+@pytest.mark.parametrize(
+    "option, message",
+    [
+        ({"set": "eGeMAPSv99"}, "Invalid feature set: eGeMAPSv99"),
+        ({"level": "functionalz"}, "Invalid feature level: functionalz"),
+    ],
+)
+def test_invalid_option_is_reported(tmp_path, sample_data_df, option, message):
+    with pytest.raises(NkululukoError, match=message):
+        _real_extractor(tmp_path, sample_data_df, **option)
+
+
+def test_filter_features_skips_unknown_names(tmp_path, sample_data_df):
+    extractor = _real_extractor(tmp_path, sample_data_df)
+    extractor.df = pd.DataFrame({"a": [1.0, 2, 3]}, index=sample_data_df.index)
+
+    assert list(extractor.filter_features(["a", "no_such_feature"]).columns) == ["a"]

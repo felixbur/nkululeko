@@ -11,11 +11,14 @@ import os
 import pickle
 from unittest.mock import MagicMock, patch
 
+import audformat
 import numpy as np
 import pandas as pd
 import pytest
 
 from nkululeko.constants import VERSION
+from nkululeko.experiment_context import ExperimentContext, use_context
+from nkululeko.utils.util import Util
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +33,6 @@ class TestBuildManifest:
         """Create a mock Util with config_val support."""
         defaults = {
             ("DATA", "target", "emotion"): "emotion",
-            ("FEATS", "os.set", "eGeMAPSv02"): "eGeMAPSv02",
             ("FEATS", "scale", False): "standard",
             ("MODEL", "type", "svm"): "svm",
             ("EXP", "language", False): "en",
@@ -93,7 +95,6 @@ class TestBuildInferenceIni:
     def _make_util(self):
         defaults = {
             ("EXP", "language", False): "en",
-            ("FEATS", "os.set", "eGeMAPSv02"): "eGeMAPSv02",
         }
         util = MagicMock()
         util.config_val.side_effect = lambda s, k, d: defaults.get((s, k, d), d)
@@ -121,6 +122,114 @@ class TestBuildInferenceIni:
         assert config["DATA"]["target"] == "valence"
         assert "scale" not in config["FEATS"]
         assert config["MODEL"]["type"] == "svr"
+
+
+def _real_util(tmp_path, feats, exp_type="classification"):
+    """Create a real Util for an experiment with the given [FEATS] options."""
+    config = configparser.ConfigParser()
+    config["EXP"] = {"root": str(tmp_path), "name": "exp", "type": exp_type}
+    config["DATA"] = {"databases": "['db']", "target": "emotion"}
+    config["FEATS"] = {"scale": "standard", "store_format": "csv", **feats}
+    config["MODEL"] = {"type": "svm"}
+    return Util("bundle", context=ExperimentContext(config=config, module="bundle"))
+
+
+class TestFeatureSettings:
+    """The bundle needs all options that change the extracted features (#509)."""
+
+    @pytest.mark.parametrize(
+        "feats_type, options, expected",
+        [
+            (["os"], {}, {"set": "eGeMAPSv02", "level": "functionals"}),
+            (
+                ["os"],
+                {"set": "ComParE_2016", "level": "frame", "pooling": "['max']"},
+                {"set": "ComParE_2016", "level": "frame", "pooling": "['max']"},
+            ),
+            (["wavlm-base"], {"wavlm.layer": "6"}, {"wavlm.layer": "6"}),
+            (
+                ["wav2vec2-base"],
+                {"wav2vec2.model": "org/other", "wav2vec2.layer": "2"},
+                {"wav2vec2.model": "org/other", "wav2vec2.layer": "2"},
+            ),
+            (["audmodel"], {"wav2vec2.layer": "2"}, {"wav2vec2.layer": "2"}),
+            (["praat"], {"nan_strategy": "mean"}, {"nan_strategy": "mean"}),
+            # options of feature types that are not used
+            (["praat"], {"wavlm.layer": "6", "bert.model": "/home/me/bert"}, {}),
+        ],
+    )
+    def test_settings_in_ini_and_manifest(
+        self, tmp_path, feats_type, options, expected
+    ):
+        from nkululeko.bundle import _build_inference_ini, _build_manifest
+
+        util = _real_util(tmp_path, {"type": str(feats_type), **options})
+        labels = ["anger", "joy"]
+        config = _build_inference_ini(
+            util, feats_type, "standard", "svm", labels, "emotion"
+        )
+        manifest = _build_manifest(None, util, labels, feats_type, "standard", "svm")
+
+        assert dict(config["FEATS"]) == {
+            "type": str(feats_type),
+            "scale": "standard",
+            **expected,
+        }
+        assert manifest["features"] == {
+            "type": feats_type,
+            "scale": "standard",
+            **expected,
+        }
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"set": "eGeMAPSv01a"},  # same column names as the default set
+            {"set": "GeMAPSv01a"},
+            {"level": "frame", "pooling": "['mean', 'max']"},
+        ],
+    )
+    def test_infer_extracts_the_training_features(self, tmp_path, options):
+        from nkululeko.bundle import _build_inference_ini
+        from nkululeko.feature_extractor import FeatureExtractor
+        from nkululeko.infer import _extract_features, _setup_context
+
+        audio = os.path.abspath("data/test/audio/03a01Fa.wav")
+        index = audformat.utils.to_segmented_index(
+            audformat.filewise_index([audio]), allow_nat=False
+        )
+        util = _real_util(tmp_path, {"type": "['os']", **options})
+        with use_context(util.context):
+            trained = FeatureExtractor(
+                pd.DataFrame(index=index), ["os"], "db", "train", context=util.context
+            ).extract()
+        config = _build_inference_ini(util, ["os"], None, "svm", None, "emotion")
+
+        bundle = {"config": config, "label_encoder": None, "manifest": {}}
+        context = _setup_context(bundle)
+        with use_context(context):
+            feats = _extract_features([audio], bundle, Util("infer", context=context))
+
+        assert list(feats.columns) == list(trained.columns)
+        np.testing.assert_allclose(feats.to_numpy(), trained.to_numpy(), rtol=1e-6)
+
+
+class TestLabels:
+    """Labels are only written for classification (#510)."""
+
+    @pytest.mark.parametrize(
+        "exp_type, expected",
+        [("classification", "['anger', 'joy']"), ("regression", None)],
+    )
+    def test_labels_in_ini(self, tmp_path, exp_type, expected):
+        from nkululeko.bundle import _build_inference_ini
+
+        util = _real_util(tmp_path, {"type": "['os']"}, exp_type)
+        # regression experiments have the distinct target values as labels
+        labels = ["anger", "joy"] if exp_type == "classification" else [0.65, 0.87]
+        config = _build_inference_ini(util, ["os"], None, "svm", labels, "emotion")
+
+        assert config["DATA"].get("labels") == expected
 
 
 class TestBuildFeatureSchema:
