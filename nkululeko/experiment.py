@@ -780,7 +780,6 @@ class Experiment:
         if save:
             # save the experiment for future use
             self.save(self.util.get_save_name())
-            # self.save_onnx(self.util.get_save_name())
 
         # self.__collect_reports()
         self.util.print_best_results(self.reports)
@@ -978,15 +977,3 @@ class Experiment:
             if fe is not None and not any(fe is other for other in found):
                 found.append(fe)
         return found
-
-    def save_onnx(self, filename):
-        # export the model to onnx
-        model = self.runmgr.get_best_model()
-        if model.is_ann():
-            print("converting to onnx from torch")
-        else:
-            print("converting to onnx from sklearn")
-        # save the rest
-        f = open(filename, "wb")
-        pickle.dump(self.__dict__, f)
-        f.close()

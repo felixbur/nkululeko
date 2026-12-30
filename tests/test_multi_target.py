@@ -653,6 +653,25 @@ class TestInference:
         for target in ("arousal", "valence"):
             assert df[target].corr(by_infer[f"{target}_predicted"]) > 0.8
 
+    @pytest.mark.parametrize("model", ["svm", "mlp", "lin_reg", "mlp_reg"])
+    def test_onnx_bundle_is_rejected(self, tmp_path, model):
+        """The manifest of an ONNX bundle describes one target only."""
+        for package in ("onnxruntime", "skl2onnx", "onnxmltools"):
+            pytest.importorskip(package)
+        _write_data(tmp_path)
+        is_regression = model.endswith("reg")
+        config_file = _write_config(
+            tmp_path,
+            EXP={**(REGRESSION if is_regression else {}), "save": True},
+            DATA=VALUES if is_regression else CLASSES,
+            MODEL={**MLP, "type": model} if "mlp" in model else {"type": model},
+        )
+        doit(config_file)
+        bundle = tmp_path / "bundle"
+        with pytest.raises(NkululukoError, match="do not support several targets"):
+            export_bundle(config_file, str(bundle), "onnx")
+        assert not bundle.exists()
+
     def test_single_target_output_is_unchanged(self, tmp_path, monkeypatch):
         _write_data(tmp_path)
         config_file = _write_config(

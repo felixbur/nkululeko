@@ -128,11 +128,14 @@ def doit(config_file):
     expr.store_report()
 
     # check if we want to export the model
-    o_path = util.config_val("EXP", "export_onnx", "False")
-    if o_path.lower() in ["true", "1", "yes"]:
-        util.info(f"Exporting ONNX model to {o_path}")
-        o_path = o_path.replace('"', "")
-        expr.runmgr.get_best_model().export_onnx(str(o_path))
+    o_path = util.config_val("EXP", "export_onnx", "False").strip("\"' ")
+    if o_path.lower() not in ["false", "0", "no", "none", ""]:
+        if o_path.lower() in ["true", "1", "yes"]:
+            o_path = os.path.join(
+                util.get_path("model_dir"), f"{util.get_exp_name(only_train=True)}.onnx"
+            )
+        util.debug(f"exporting ONNX model to {o_path}")
+        expr.runmgr.get_best_model().export_onnx(o_path)
 
     print("DONE")
     return result, int(np.asarray(last_epochs).min())
