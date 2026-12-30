@@ -140,6 +140,33 @@ class TestFeaturesetFilter:
         assert "ghost" not in featureset.df.columns
 
 
+    @pytest.mark.parametrize(
+        "feats_type, options, expected",
+        [
+            ("os", {"os.features": "['f1']"}, ["f1"]),
+            ("praat", {"praat.features": "['f2', 'f3']"}, ["f2", "f3"]),
+            # the option of the type takes precedence
+            ("os", {"os.features": "['f1']", "features": "['f2']"}, ["f1"]),
+            # the option of another type has no effect
+            ("praat", {"os.features": "['f1']"}, ["f1", "f2", "f3"]),
+            ("praat", {"os.features": "['f1']", "features": "['f2']"}, ["f2"]),
+            # sptk.features are transforms to compute, not column names
+            ("sptk", {"sptk.features": "['f1']"}, ["f1", "f2", "f3"]),
+        ],
+    )
+    def test_filter_selects_features_of_one_type(
+        self, featureset, data_df, feats_type, options, expected
+    ):
+        """os.features and praat.features select within their type (#514)."""
+        glob_conf.config["FEATS"].update(options)
+        featureset.feats_type = feats_type
+        featureset.df = pd.DataFrame(
+            np.ones((5, 3)), columns=["f1", "f2", "f3"], index=data_df.index
+        )
+        featureset.filter()
+        assert list(featureset.df.columns) == expected
+
+
 class TestSampleCachePath:
     """issue #429: two different files that happen to share a basename and
     segment duration (e.g. the same utterance filename recorded under two

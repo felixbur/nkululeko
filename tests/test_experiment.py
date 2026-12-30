@@ -532,6 +532,43 @@ class TestExperimentSave:
             "Can't pickle the feature extraction model" in w for w in exp.util.warnings
         )
 
+    def test_save_strips_models_of_all_datasets(self, mock_config, tmp_path):
+        """Each dataset keeps its own extractor, the datasplitter only the one
+        of the last dataset (#513)."""
+        import pickle as _pickle
+        from types import SimpleNamespace
+
+        from nkululeko.experiment import Experiment
+
+        glob_conf.init_config(mock_config)
+
+        extractors = [_FakeFeatureExtractor(_RuntimeUnpicklable()) for _ in range(3)]
+        for ext in extractors:
+            ext.feat_extractor.model_initialized = True
+
+        exp = Experiment.__new__(Experiment)
+        exp.runmgr = _FakeRunmgr()
+        exp.util = _CollectingUtil()
+        exp.datasets = {
+            f"db{i}": SimpleNamespace(feature_extractor=ext)
+            for i, ext in enumerate(extractors)
+        }
+        exp.datasplitter = SimpleNamespace(
+            datasets=exp.datasets, feature_extractor=extractors[-1]
+        )
+
+        out = tmp_path / "exp.pkl"
+        exp.save(str(out))
+
+        assert not any("NOT saving" in w for w in exp.util.warnings)
+        with open(out, "rb") as fh:
+            saved = _pickle.load(fh)
+        for dataset in saved["datasets"].values():
+            inner = dataset.feature_extractor.feat_extractor
+            assert inner.model is None
+            # a loaded extractor has to load its model again
+            assert inner.model_initialized is False
+
     def test_save_handles_single_extractor(self, mock_config, tmp_path):
         """If only one extractor is reachable (no datasplitter), save still works."""
         from nkululeko.experiment import Experiment
