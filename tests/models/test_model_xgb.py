@@ -5,8 +5,11 @@ import pandas as pd
 import pytest
 
 from nkululeko.experiment_context import ExperimentContext, use_context
+from nkululeko.models.model_knn import KNN_model
+from nkululeko.models.model_knn_reg import KNN_reg_model
 from nkululeko.models.model_tree import Tree_model
 from nkululeko.models.model_xgb import XGB_model
+from nkululeko.models.model_xgr import XGR_model
 from nkululeko.utils.errors import NkululukoError
 from nkululeko.utils.util import Util
 
@@ -44,8 +47,8 @@ def test_get_type_returns_xgb(dummy_data):
     assert model.get_type() == "xgb"
 
 
-class TestTuning:
-    """[MODEL] tuning_params searches for the best parameters (#527)."""
+class WithModel:
+    """Creates models from real configurations."""
 
     def _model(self, tmp_path, options, model_class=XGB_model, traindevtest=False):
         config = configparser.ConfigParser()
@@ -65,7 +68,10 @@ class TestTuning:
         context = ExperimentContext(config=config, module="test")
         context.labels = ["anger", "joy"]
         rng = np.random.default_rng(0)
-        feats = pd.DataFrame(rng.normal(size=(120, 4)), columns=list("abcd"))
+        files = pd.Index([f"{i}.wav" for i in range(120)], name="file")
+        feats = pd.DataFrame(
+            rng.normal(size=(120, 4)), index=files, columns=list("abcd")
+        )
         # the classes depend on two features, so that depth 1 is not enough
         labels = pd.DataFrame({"emotion": ((feats.a > 0) ^ (feats.b > 0)).astype(int)})
         with use_context(context):
@@ -79,6 +85,10 @@ class TestTuning:
             predictions, probas = model.get_predictions()
         assert len(predictions) == len(probas) == 30
         return model.clf
+
+
+class TestTuning(WithModel):
+    """[MODEL] tuning_params searches for the best parameters (#527)."""
 
     @pytest.mark.parametrize(
         "parameter, values, others",
@@ -151,3 +161,102 @@ class TestTuning:
         with use_context(context):
             model.train()
         assert f"[MODEL] tuning_params has no effect with {option}" in warnings
+
+
+class TestOptions(WithModel):
+    """The documented options reach the model (#522, #530)."""
+
+    @pytest.mark.parametrize("model_class", [XGB_model, XGR_model])
+    def test_xgboost(self, tmp_path, model_class):
+        options = {
+            "n_estimators": "7",
+            "max_depth": "3",
+            "learning_rate": "0.2",
+            "subsample": "0.5",
+            "colsample_bytree": "0.25",
+        }
+        model, _ = self._model(tmp_path, options, model_class=model_class)
+        params = model.clf.get_params()
+        assert {name: params[name] for name in options} == {
+            name: float(value) for name, value in options.items()
+        }
+
+    @pytest.mark.parametrize("model_class", [XGB_model, XGR_model])
+    def test_xgboost_defaults(self, tmp_path, model_class):
+        """Without options, the results are those of XGBoost's own defaults."""
+        from xgboost import XGBRegressor
+
+        model, context = self._model(tmp_path, {}, model_class=model_class)
+        reference = type(model.clf)(random_state=42)
+        feats, labels = model.feats_train.to_numpy(), model.df_train["emotion"]
+        with use_context(context):
+            model.train()
+        np.testing.assert_array_equal(
+            model.clf.predict(feats), reference.fit(feats, labels).predict(feats)
+        )
+        assert isinstance(model.clf, XGBRegressor) == (model_class is XGR_model)
+
+    @pytest.mark.parametrize("model_class", [KNN_model, KNN_reg_model])
+    @pytest.mark.parametrize("name", ["weights", "KNN_weights"])
+    def test_knn_weights(self, tmp_path, model_class, name):
+        options = {name: "distance"}
+        model, _ = self._model(tmp_path, options, model_class=model_class)
+        assert model.clf.weights == "distance"
+        model, _ = self._model(tmp_path, {}, model_class=model_class)
+        assert model.clf.weights == "uniform"
+
+    def test_tuned_knn_weights(self, tmp_path):
+        options = {
+            "tuning_params": "['weights']",
+            "weights": "['uniform', 'distance']",
+            "scoring": "recall_macro",
+        }
+        clf = self._train(tmp_path, options, model_class=KNN_model)
+        assert len(clf.cv_results_["params"]) == 2
+
+
+@pytest.mark.parametrize("option", ["logo", "k_fold_cross"])
+@pytest.mark.parametrize("class_weight", [True, False])
+class TestCrossValidation(WithModel):
+    def _run(self, tmp_path, monkeypatch, options, model_class):
+        model, context = self._model(tmp_path, options, model_class=model_class)
+        for df in (model.df_train, model.df_test):
+            df["speaker"] = [f"speaker_{i % 6}" for i in range(len(df))]
+        fits = []
+        fit = type(model.clf).fit
+
+        def spy(clf, feats, labels, **fit_params):
+            fits.append((feats, labels, fit_params))
+            return fit(clf, feats, labels, **fit_params)
+
+        monkeypatch.setattr(type(model.clf), "fit", spy)
+        with use_context(context):
+            model.train()
+        assert len(fits) == 3
+        assert len(model.preds) == 120
+        return model, fits
+
+    def test_early_stopping(self, tmp_path, monkeypatch, option, class_weight):
+        """Each fold needs its own validation data (#521)."""
+        options = {option: "3", "early_stopping_rounds": "3"}
+        if class_weight:
+            options["class_weight"] = "True"
+        model, fits = self._run(tmp_path, monkeypatch, options, XGB_model)
+        assert model.clf.best_iteration < 99
+        for feats, labels, fit_params in fits:
+            (seen, _), (validation, _) = fit_params["eval_set"]
+            assert seen is feats
+            assert len(validation) == 16 and len(feats) == len(labels) == 64
+            # the validation data is not used for training
+            rows = {tuple(row) for row in feats}
+            assert not rows & {tuple(row) for row in validation}
+            assert ("sample_weight" in fit_params) == class_weight
+
+    def test_without_early_stopping(self, tmp_path, monkeypatch, option, class_weight):
+        options = {option: "3"}
+        if class_weight:
+            options["class_weight"] = "True"
+        _, fits = self._run(tmp_path, monkeypatch, options, Tree_model)
+        for feats, labels, fit_params in fits:
+            assert len(feats) == len(labels) == 80
+            assert list(fit_params) == (["sample_weight"] if class_weight else [])
