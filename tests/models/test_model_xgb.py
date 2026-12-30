@@ -260,3 +260,31 @@ class TestCrossValidation(WithModel):
         for feats, labels, fit_params in fits:
             assert len(feats) == len(labels) == 80
             assert list(fit_params) == (["sample_weight"] if class_weight else [])
+
+
+@pytest.mark.parametrize(
+    "n_classes, options, expected",
+    [
+        (2, {}, "logloss"),
+        (3, {}, "mlogloss"),
+        (3, {"eval_metric": "merror"}, "merror"),
+    ],
+)
+def test_early_stopping_metric_fits_number_of_classes(
+    tmp_path, n_classes, options, expected
+):
+    """logloss, the former default, crashes with three classes (#515)."""
+    config = configparser.ConfigParser()
+    config["EXP"] = {"root": str(tmp_path), "name": "exp"}
+    config["DATA"] = {"databases": "['db']", "target": "emotion"}
+    config["FEATS"] = {"type": "['os']"}
+    config["MODEL"] = {"type": "xgb", "early_stopping_rounds": "2", **options}
+    df = pd.DataFrame({"emotion": np.arange(60) % n_classes})
+    feats = pd.DataFrame(np.random.default_rng(0).random((60, 3)))
+
+    with use_context(ExperimentContext(config=config)):
+        model = XGB_model(df, df, feats, feats)
+        model.train()
+
+    assert model.clf.eval_metric == expected
+    assert model.clf.predict_proba(feats).shape == (60, n_classes)

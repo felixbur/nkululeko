@@ -581,6 +581,13 @@ Model and training specifications. In general, default values should work for cl
   * subsample = [0.5, 1.0]
   * scoring = recall_macro
 * **scoring**: measure for *tuning_params*, a [scikit-learn scorer name](https://scikit-learn.org/stable/modules/model_evaluation.html#string-name-scorers), e.g. *recall_macro* (which is UAR) or *r2* for regression. Needed if *tuning_params* is set.
+* **early_stopping_rounds**: for `type = xgb`, stop adding trees if the validation result has not improved for this number of rounds (default: False, no early stopping). The validation data is the dev set with *traindevtest*, else a part of the training data
+  * early_stopping_rounds = 10
+* **eval_metric**: [XGBoost metric](https://xgboost.readthedocs.io/en/stable/parameter.html#learning-task-parameters) for early stopping
+  * eval_metric = mlogloss
+  * default: logloss for two classes, mlogloss for more
+* **validation_split**: part of the training data used as validation data for early stopping, if there is no dev set
+  * validation_split = 0.2
 * **random_seed**: random seed for reproducible results
   * random_seed = 42
   * a fixed seed makes every run produce an identical result, so `[EXP] runs` is automatically forced to 1 (with a warning) whenever this is set

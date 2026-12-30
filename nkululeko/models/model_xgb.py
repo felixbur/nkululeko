@@ -49,13 +49,17 @@ class XGB_model(Model):
         self.early_stopping_rounds = self.util.config_val(
             "MODEL", "early_stopping_rounds", False
         )
-        self.eval_metric = self.util.config_val("MODEL", "eval_metric", "logloss")
+        self.eval_metric = self.util.config_val("MODEL", "eval_metric", False)
 
         # Set random state for reproducibility
         xgb_params["random_state"] = 42
 
         # Add early stopping parameters to model initialization if configured
         if self.early_stopping_rounds:
+            if not self.eval_metric:
+                # logloss only works for two classes
+                n_classes = df_train[self.target].nunique()
+                self.eval_metric = "mlogloss" if n_classes > 2 else "logloss"
             xgb_params["early_stopping_rounds"] = int(self.early_stopping_rounds)
             xgb_params["eval_metric"] = self.eval_metric
 

@@ -20,6 +20,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import audformat
+import audiofile
 import numpy as np
 import pandas as pd
 import pytest
@@ -1700,6 +1701,88 @@ class TestPredictWithModel:
         for features in inputs:
             np.testing.assert_array_equal(features, [[2.0, 300.0]])
         util.warn.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "columns, trained, expected",
+        [
+            (["f1", "f2", "f3"], ["f1", "f2", "f3"], [1, 2, 3]),
+            # in the order of the training
+            (["f1", "f2", "f3"], ["f3", "f1"], [3, 1]),
+            # nothing to select by: unnamed features, or unknown training columns
+            (None, ["f3", "f1"], [1, 2, 3]),
+            (["f1", "f2", "f3"], [], [1, 2, 3]),
+        ],
+    )
+    @pytest.mark.parametrize("shape", [(3,), (1, 3)])
+    def test_select_trained_features(self, columns, trained, expected, shape):
+        from nkululeko.predict import _select_trained_features
+
+        features = np.array([1, 2, 3], dtype=np.float32).reshape(shape)
+        selected = _select_trained_features(features, columns, trained)
+
+        assert selected.dtype == np.float32
+        assert selected.ndim == len(shape)
+        assert selected.flatten().tolist() == expected
+
+    def test_select_fails_if_a_trained_feature_is_missing(self):
+        """Even if the number of features is right, the values would be wrong."""
+        from nkululeko.predict import _select_trained_features
+
+        with pytest.raises(ValueError, match="1 of the 2 features .* e.g. other"):
+            _select_trained_features(np.ones(2), ["f1", "f2"], ["f1", "other"])
+
+    def test_model_gets_only_the_selected_features(self, monkeypatch, tmp_path):
+        """With FEATS.features the model got all features and failed (#516)."""
+        import nkululeko.experiment as expmod
+        from nkululeko import predict as predict_mod
+
+        wav = tmp_path / "a.wav"
+        _write_silent_wav(wav)
+        seg_df, util, fake_model = _setup_predict_with_model_env(
+            monkeypatch, tmp_path, [wav]
+        )
+        expmod.Experiment().feats_train = pd.DataFrame(columns=["f3", "f1"])
+        extractor = predict_mod._get_feature_extractor()
+        extractor.extract_sample.return_value = np.array([[1.0, 2.0, 3.0]])
+        extractor.sample_columns = ["f1", "f2", "f3"]
+
+        predict_mod._predict_with_model(seg_df, argparse.Namespace(), util)
+
+        features = fake_model.predict_sample.call_args.args[0]
+        np.testing.assert_array_equal(features, [[3.0, 1.0]])
+
+    @pytest.mark.parametrize("feats_type", ["os", "praat", "voicesauce"])
+    def test_sample_columns_are_the_training_columns(
+        self, monkeypatch, tmp_path, feats_type
+    ):
+        """The features are selected by name, so extract_sample() has to use
+        the names and the order of extract()."""
+        import configparser
+
+        from nkululeko.experiment_context import ExperimentContext, use_context
+        from nkululeko.feature_extractor import FeatureExtractor
+
+        audio = os.path.abspath("data/test/audio/03a01Fa.wav")
+        monkeypatch.chdir(tmp_path)  # praat writes a file here
+        config = configparser.ConfigParser()
+        config["EXP"] = {"root": str(tmp_path), "name": "exp"}
+        config["DATA"] = {"databases": "['db']"}
+        config["FEATS"] = {"type": f"['{feats_type}']"}
+        config["MODEL"] = {"type": "svm"}
+        context = ExperimentContext(config=config)
+        index = audformat.utils.to_segmented_index(
+            audformat.filewise_index([audio]), allow_nat=False
+        )
+        with use_context(context):
+            extractor = FeatureExtractor(
+                pd.DataFrame(index=index), [feats_type], "db", "train", context=context
+            )
+            trained = extractor.extract()
+            signal, sr = audiofile.read(audio, always_2d=True)
+            sample = extractor.feat_extractor.extract_sample(signal, sr)
+
+        assert extractor.feat_extractor.sample_columns == list(trained.columns)
+        np.testing.assert_allclose(sample, trained.to_numpy(), rtol=1e-3)
 
     @pytest.mark.parametrize("scale", ["standard", "speaker"])
     def test_finetune_model_is_not_scaled(self, monkeypatch, tmp_path, scale):

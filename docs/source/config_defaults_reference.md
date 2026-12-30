@@ -20,19 +20,19 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 * `'FEATS'.'audmodel.id'`: `False` (nkululeko/feat_extract/feats_audmodel.py:118), `'audmodel'` (nkululeko/feat_extract/feats_audmodel.py:276), `'audmodel'` (nkululeko/feat_extract/feats_audmodel.py:389)
 * `'FEATS'.'emotion2vec.model'`: `model_mapping.get(self.feat_type, 'emotion2vec/emotion2vec_base')` (nkululeko/feat_extract/feats_emotion2vec.py:57), `_MODEL_MAPPING.get(self.feats_type, 'emotion2vec/emotion2vec_plus_large')` (nkululeko/feat_extract/feats_emotion2vec_emotion.py:77)
 * `'FEATS'.'pooling'`: `False` (nkululeko/utils/naming.py:420), `"['mean', 'std']"` (nkululeko/utils/sequences.py:137)
-* `'FEATS'.'type'`: `['os']` (nkululeko/bundle.py:244), `'os'` (nkululeko/data/datasplitter.py:513), `['os']` (nkululeko/experiment.py:272), `['os']` (nkululeko/infer.py:223), `None` (nkululeko/predict.py:225), `None` (nkululeko/predict.py:1001)
+* `'FEATS'.'type'`: `['os']` (nkululeko/bundle.py:244), `'os'` (nkululeko/data/datasplitter.py:513), `['os']` (nkululeko/experiment.py:272), `['os']` (nkululeko/infer.py:223), `None` (nkululeko/predict.py:225), `None` (nkululeko/predict.py:1026)
 * `'FINETUNE'.'loss'`: `'cross'` (nkululeko/models/finetune_config.py:158), `'1-ccc'` (nkululeko/models/finetune_config.py:161)
 * `'MODEL'.'C_val'`: `'1.0'` (nkululeko/feat_extract/feats_analyser.py:256), `'1.0'` (nkululeko/feat_extract/feats_analyser.py:327), `'1'` (nkululeko/models/model_svm.py:16), `'0.001'` (nkululeko/models/model_svr.py:16)
 * `'MODEL'.'KNN_weights'`: `'uniform'` (nkululeko/feat_extract/feats_analyser.py:240), `'uniform'` (nkululeko/feat_extract/feats_analyser.py:289), `method` (nkululeko/models/model_knn.py:20), `method` (nkululeko/models/model_knn_reg.py:20)
 * `'MODEL'.'adm.branches'`: `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:140), `'time,spectral,phase,lfcc,cqcc'` (nkululeko/models/model_adm.py:582), `'time,spectral,phase'` (nkululeko/utils/naming.py:260)
 * `'MODEL'.'batch_size'`: `32` (nkululeko/models/model_adm.py:195), `8` (nkululeko/models/model_cnn.py:71), `8` (nkululeko/models/model_mlp.py:82), `8` (nkululeko/models/model_mlp_regression.py:89)
-* `'MODEL'.'class_weight'`: `False` (nkululeko/models/model.py:370), `False` (nkululeko/models/model.py:564), `'False'` (nkululeko/models/model.py:573), `False` (nkululeko/models/model.py:580), `False` (nkululeko/models/model_aasist.py:207), `'auto'` (nkululeko/models/model_adm.py:93), `False` (nkululeko/models/model_xgb.py:143)
+* `'MODEL'.'class_weight'`: `False` (nkululeko/models/model.py:370), `False` (nkululeko/models/model.py:564), `'False'` (nkululeko/models/model.py:573), `False` (nkululeko/models/model.py:580), `False` (nkululeko/models/model_aasist.py:207), `'auto'` (nkululeko/models/model_adm.py:93), `False` (nkululeko/models/model_xgb.py:147)
 * `'MODEL'.'device'`: `'cpu'` (nkululeko/augmenting/augmenter_silero.py:37), `'cpu'` (nkululeko/autopredict/ap_sid.py:31), `device` (nkululeko/autopredict/ap_text.py:28), `cuda` (nkululeko/feat_extract/feats_agender.py:38), `cuda` (nkululeko/feat_extract/feats_agender_agender.py:36), `cuda` (nkululeko/feat_extract/feats_ast.py:19), `cuda` (nkululeko/feat_extract/feats_auddim.py:34), `cuda` (nkululeko/feat_extract/feats_audmodel.py:136), `cuda` (nkululeko/feat_extract/feats_audwav2vec2.py:38), `cuda` (nkululeko/feat_extract/feats_bert.py:22), `'cpu'` (nkululeko/feat_extract/feats_clap.py:17), `cuda` (nkululeko/feat_extract/feats_emotion2vec.py:32), `cuda` (nkululeko/feat_extract/feats_emotion2vec_emotion.py:63), `cuda` (nkululeko/feat_extract/feats_hubert.py:31), `cuda` (nkululeko/feat_extract/feats_lfcc.py:95), `'cpu'` (nkululeko/feat_extract/feats_mos.py:40), `cuda` (nkululeko/feat_extract/feats_spkrec.py:29), `cuda` (nkululeko/feat_extract/feats_sptk.py:39), `cuda` (nkululeko/feat_extract/feats_squim.py:36), `cuda` (nkululeko/feat_extract/feats_textclassifier.py:23), `cuda` (nkululeko/feat_extract/feats_wav2vec2.py:34), `cuda` (nkululeko/feat_extract/feats_wavlm.py:31), `cuda` (nkululeko/feat_extract/feats_whisper.py:19), `False` (nkululeko/models/aasist_config.py:48), `cuda` (nkululeko/models/model_adm.py:62), `cuda` (nkululeko/models/model_adm.py:546), `'cpu'` (nkululeko/models/model_cnn.py:49), `cuda` (nkululeko/models/model_cnn.py:265), `cuda` (nkululeko/models/model_cnn.py:279), `cuda` (nkululeko/models/model_mlp.py:54), `cuda` (nkululeko/models/model_mlp.py:288), `cuda` (nkululeko/models/model_mlp.py:310), `cuda` (nkululeko/models/model_mlp_regression.py:62), `'cpu'` (nkululeko/models/model_mlp_regression.py:278), `'cpu'` (nkululeko/models/model_mlp_regression.py:298), `False` (nkululeko/models/rnn_config.py:50), `'cpu'` (nkululeko/segmenting/seg_pyannote.py:38)
 * `'MODEL'.'learning_rate'`: `0.3` (nkululeko/models/model_xgb.py:26), `str(default_lr)` (nkululeko/optimizers/optimizer_factory.py:39)
 * `'MODEL'.'loss'`: `'cross'` (nkululeko/models/model.py:289), `'cross'` (nkululeko/models/model_aasist.py:200), `'bce'` (nkululeko/models/model_adm.py:65), `'mse'` (nkululeko/models/model_lstm_regression.py:33), `None` (nkululeko/models/model_mlp_multi_target.py:119), `'mse'` (nkululeko/models/model_mlp_regression.py:23)
 * `'MODEL'.'measure'`: `'mse'` (nkululeko/models/model_lstm_regression.py:53), `'mse'` (nkululeko/models/model_mlp_multi_target.py:174), `'mse'` (nkululeko/models/model_mlp_regression.py:257), `'uar'` (nkululeko/reporting/reporter.py:84), `'mse'` (nkululeko/reporting/reporter.py:95), `'mse'` (nkululeko/reporting/reporter.py:853), `'uar'` (nkululeko/reporting/run_plotter.py:79), `'uar'` (nkululeko/runmanager.py:204), `'uar'` (nkululeko/utils/util.py:678), `'mse'` (nkululeko/utils/util.py:685)
 * `'MODEL'.'scheduler.gamma'`: `'0.5'` (nkululeko/optimizers/scheduler_factory.py:46), `'0.95'` (nkululeko/optimizers/scheduler_factory.py:54)
-* `'MODEL'.'type'`: `'svm'` (nkululeko/bundle.py:248), `''` (nkululeko/feature_extractor.py:71), `None` (nkululeko/predict.py:991), `''` (nkululeko/utils/naming.py:453)
+* `'MODEL'.'type'`: `'svm'` (nkululeko/bundle.py:248), `''` (nkululeko/feature_extractor.py:71), `None` (nkululeko/predict.py:1016), `''` (nkululeko/utils/naming.py:453)
 * `'REPORT'.'latex'`: `False` (nkululeko/experiment.py:121), `'nkululeko_latex'` (nkululeko/reporting/latex_writer.py:39)
 * `<section>.<key>`: `False` (nkululeko/utils/targets.py:206), `str(default)` (nkululeko/utils/util.py:575)
 
@@ -88,7 +88,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'EXP' | 'sample_selection' | `'all'` / `'train'` | nkululeko/data/datasplitter.py:48, nkululeko/experiment.py:545, nkululeko/experiment.py:566, +5 more |
 | 'EXP' | 'save' | `True` | nkululeko/experiment.py:779, nkululeko/modelrunner.py:195 |
 | 'EXP' | 'save_test' | `False` | nkululeko/experiment.py:789 |
-| 'EXP' | 'traindevtest' | `'False'` | nkululeko/experiment.py:66, nkululeko/models/model_xgb.py:117, nkululeko/runmanager.py:61 |
+| 'EXP' | 'traindevtest' | `'False'` | nkululeko/experiment.py:66, nkululeko/models/model_xgb.py:121, nkululeko/runmanager.py:61 |
 | 'EXP' | 'type' | `'classification'` / `None` | nkululeko/data/dataset.py:222, nkululeko/utils/util.py:300 |
 | 'EXPL' | 'dist_type' | `'hist'` / `'kde'` | nkululeko/plots.py:201, nkululeko/plots.py:521 |
 | 'EXPL' | 'feature_distributions' | `'False'` | nkululeko/experiment.py:564, nkululeko/explore.py:152 |
@@ -134,7 +134,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'FEATS' | 'cqcc.n_cqt_bins' | `N_CQT_BINS` | nkululeko/feat_extract/feats_cqcc.py:97 |
 | 'FEATS' | 'cqcc.sample_rate' | `SAMPLING_RATE` | nkululeko/feat_extract/feats_cqcc.py:93 |
 | 'FEATS' | 'emotion2vec.model' | `_MODEL_MAPPING.get(self.feats_type, 'emotion2vec/emotion2vec_plus_large')` / `model_mapping.get(self.feat_type, 'emotion2vec/emotion2vec_base')` | nkululeko/feat_extract/feats_emotion2vec.py:57, nkululeko/feat_extract/feats_emotion2vec_emotion.py:77 |
-| 'FEATS' | 'fail_threshold' | `str(default)` | nkululeko/feat_extract/featureset.py:93 |
+| 'FEATS' | 'fail_threshold' | `str(default)` | nkululeko/feat_extract/featureset.py:95 |
 | 'FEATS' | 'fft_hop_dur' | `'10'` | nkululeko/feat_extract/feats_spectra.py:31 |
 | 'FEATS' | 'fft_nbands' | `'64'` | nkululeko/feat_extract/feats_spectra.py:29 |
 | 'FEATS' | 'fft_win_dur' | `'25'` | nkululeko/feat_extract/feats_spectra.py:30 |
@@ -142,7 +142,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'FEATS' | 'hubert.model' | `f'facebook/{self.feat_type}'` | nkululeko/feat_extract/feats_hubert.py:41 |
 | 'FEATS' | 'import_file' | `False` | nkululeko/feat_extract/feats_import.py:27 |
 | 'FEATS' | 'import_files_append' | `True` | nkululeko/feat_extract/feats_import.py:23 |
-| 'FEATS' | 'level' | `'functionals'` | nkululeko/bundle.py:68, nkululeko/feat_extract/feats_opensmile.py:72, nkululeko/feat_extract/featureset.py:50, +1 more |
+| 'FEATS' | 'level' | `'functionals'` | nkululeko/bundle.py:68, nkululeko/feat_extract/feats_opensmile.py:72, nkululeko/feat_extract/featureset.py:52, +1 more |
 | 'FEATS' | 'lfcc.fft_length' | `N_FFT` | nkululeko/feat_extract/feats_lfcc.py:102 |
 | 'FEATS' | 'lfcc.frame_length' | `FRAME_LENGTH` | nkululeko/feat_extract/feats_lfcc.py:97 |
 | 'FEATS' | 'lfcc.frame_period' | `FRAME_PERIOD` | nkululeko/feat_extract/feats_lfcc.py:100 |
@@ -154,7 +154,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'FEATS' | 'no_reuse' | `False` | nkululeko/feat_extract/feats_audmodel.py:413, nkululeko/feat_extract/feats_mld.py:45 |
 | 'FEATS' | 'pooling' | `"['mean', 'std']"` / `False` | nkululeko/utils/naming.py:420, nkululeko/utils/sequences.py:137 |
 | 'FEATS' | 'print_feats' | `'False'` | nkululeko/feat_extract/feats_opensmile.py:91, nkululeko/feat_extract/feats_praat.py:22, nkululeko/feat_extract/feats_sptk.py:81, +1 more |
-| 'FEATS' | 'scale' | `False` | nkululeko/bundle.py:245, nkululeko/experiment.py:722, nkululeko/predict.py:1008, +1 more |
+| 'FEATS' | 'scale' | `False` | nkululeko/bundle.py:245, nkululeko/experiment.py:722, nkululeko/predict.py:1036, +1 more |
 | 'FEATS' | 'set' | `'eGeMAPSv02'` | nkululeko/bundle.py:67, nkululeko/feat_extract/feats_opensmile.py:55, nkululeko/feat_extract/feats_oxbow.py:22 |
 | 'FEATS' | 'size' | `500` | nkululeko/feat_extract/feats_oxbow.py:60 |
 | 'FEATS' | 'sptk.features' | `"['stft', 'fbank']"` | nkululeko/feat_extract/feats_sptk.py:53 |
@@ -210,7 +210,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'domain_balanced_sampling' | `False` | nkululeko/modelrunner.py:456, nkululeko/modelrunner.py:477, nkululeko/models/model.py:81, +1 more |
 | 'MODEL' | 'drop' | `'False'` | nkululeko/models/mlp_layers.py:26, nkululeko/models/rnn_config.py:63 |
 | 'MODEL' | 'early_stopping_rounds' | `False` | nkululeko/models/model_xgb.py:49 |
-| 'MODEL' | 'eval_metric' | `'logloss'` | nkululeko/models/model_xgb.py:52 |
+| 'MODEL' | 'eval_metric' | `False` | nkululeko/models/model_xgb.py:52 |
 | 'MODEL' | 'feature_noise' | `'0.0'` | nkululeko/models/model_adm.py:203 |
 | 'MODEL' | 'focal.alpha' | `0.25` | nkululeko/models/model_adm.py:78 |
 | 'MODEL' | 'focal.gamma' | `2.0` | nkululeko/models/model_adm.py:80 |
@@ -228,7 +228,7 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'measure' | `'mse'` / `'uar'` | nkululeko/models/model_lstm_regression.py:53, nkululeko/models/model_mlp_multi_target.py:174, nkululeko/models/model_mlp_regression.py:257, +7 more |
 | 'MODEL' | 'momentum' | `'0.9'` | nkululeko/optimizers/optimizer_factory.py:55 |
 | 'MODEL' | 'n_estimators' | `100` | nkululeko/models/model_xgb.py:24 |
-| 'MODEL' | 'n_jobs' | `'8'` | nkululeko/feat_extract/featureset.py:42, nkululeko/models/model.py:235 |
+| 'MODEL' | 'n_jobs' | `'8'` | nkululeko/feat_extract/featureset.py:44, nkululeko/models/model.py:235 |
 | 'MODEL' | 'nan_strategy' | `'zero'` | nkululeko/models/model.py:671 |
 | 'MODEL' | 'only_test' | `False` | nkululeko/modelrunner.py:191 |
 | 'MODEL' | 'optimizer' | `default_optimizer` | nkululeko/optimizers/optimizer_factory.py:40 |
@@ -244,8 +244,8 @@ This is a contributor-facing cross-check, not user documentation - see [ini_file
 | 'MODEL' | 'target_weights' | `False` | nkululeko/modelrunner.py:417, nkululeko/utils/targets.py:230 |
 | 'MODEL' | 'threshold' | `'0.5'` | nkululeko/models/model_adm.py:205 |
 | 'MODEL' | 'tuning_params' | `False` | nkululeko/models/model.py:509 |
-| 'MODEL' | 'type' | `''` / `'svm'` / `None` | nkululeko/bundle.py:248, nkululeko/feature_extractor.py:71, nkululeko/predict.py:991, +1 more |
-| 'MODEL' | 'validation_split' | `0.2` | nkululeko/models/model_xgb.py:72 |
+| 'MODEL' | 'type' | `''` / `'svm'` / `None` | nkululeko/bundle.py:248, nkululeko/feature_extractor.py:71, nkululeko/predict.py:1016, +1 more |
+| 'MODEL' | 'validation_split' | `0.2` | nkululeko/models/model_xgb.py:76 |
 | 'MODEL' | 'warmup_epochs' | `'5'` | nkululeko/optimizers/scheduler_factory.py:86 |
 | 'MODEL' | 'weight_decay' | `'0.01'` | nkululeko/optimizers/optimizer_factory.py:44 |
 | 'MODEL' | 'weights' | `method` | nkululeko/models/model_knn.py:19, nkululeko/models/model_knn_reg.py:19 |
