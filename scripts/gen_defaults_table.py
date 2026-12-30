@@ -120,7 +120,8 @@ def tracked_python_files():
         text=True,
         check=True,
     )
-    return sorted(line for line in result.stdout.splitlines() if line)
+    # during a merge, git lists a file with conflicts once for each version
+    return sorted({line for line in result.stdout.splitlines() if line})
 
 
 def scan():

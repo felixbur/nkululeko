@@ -370,6 +370,7 @@ class Model(ContextAware):
         self.util.debug(
             f"ignoring splits and doing {self.xfoldx} fold cross validation"
         )
+        self._warn_no_tuning("k_fold_cross")
         feats = pd.concat([self.feats_train, self.feats_test])
         annos = pd.concat([self.df_train, self.df_test])
         targets = annos[self.target]
@@ -428,6 +429,7 @@ class Model(ContextAware):
 
     def _do_logo(self):
         # ignore train and test sets and do a "leave one speaker group out"  evaluation
+        self._warn_no_tuning("logo")
         logo = int(self.logo)
         feats = pd.concat([self.feats_train, self.feats_test])
         annos = pd.concat([self.df_train, self.df_test])
@@ -506,6 +508,42 @@ class Model(ContextAware):
         )
         report.print_logo(results)
 
+    def _tuning_params(self):
+        """Return the names listed in [MODEL] tuning_params."""
+        tuning_params = self.util.config_val("MODEL", "tuning_params", False)
+        return ast.literal_eval(tuning_params) if tuning_params else []
+
+    def _warn_no_tuning(self, option):
+        """Warn that a kind of evaluation does not search for parameters."""
+        if self._tuning_params():
+            self.util.warn(f"[MODEL] tuning_params has no effect with {option}")
+
+    def _tune(self, feats, labels, **fit_params):
+        """Search the best values for [MODEL] tuning_params by cross-validation.
+
+        ``self.clf`` becomes the fitted search, which predicts with the best
+        parameters, trained on all samples.
+
+        Args:
+            feats (np.ndarray): The training features.
+            labels (pd.Series): The training labels.
+            **fit_params: Further arguments for the ``fit`` method of the model.
+        """
+        try:
+            scoring = self.context.config["MODEL"]["scoring"]
+        except KeyError:
+            self.util.error("got tuning params but no scoring")
+        tuned_params = {
+            param: ast.literal_eval(self.context.config["MODEL"][param])
+            for param in self._tuning_params()
+        }
+        self.util.debug(f"tuning on {tuned_params}")
+        self.clf = GridSearchCV(
+            self.clf, tuned_params, refit=True, verbose=3, scoring=scoring
+        )
+        self.clf.fit(feats, labels, **fit_params)
+        self.util.debug(f"winner parameters: {self.clf.best_params_}")
+
     def train(self):
         """Train the model."""
         # # first check if the model already has been trained
@@ -532,39 +570,16 @@ class Model(ContextAware):
                 class_weight="balanced", y=self.df_train[self.target]
             )
 
-        tuning_params = self.util.config_val("MODEL", "tuning_params", False)
         with parallel_backend("threading", n_jobs=self.n_jobs):
-            if tuning_params:
-                # tune the model meta parameters
-                tuning_params = ast.literal_eval(tuning_params)
-                tuned_params = {}
-                try:
-                    scoring = self.context.config["MODEL"]["scoring"]
-                except KeyError:
-                    self.util.error("got tuning params but no scoring")
-                for param in tuning_params:
-                    values = ast.literal_eval(self.context.config["MODEL"][param])
-                    tuned_params[param] = values
-                self.util.debug(f"tuning on {tuned_params}")
-                self.clf = GridSearchCV(
-                    self.clf, tuned_params, refit=True, verbose=3, scoring=scoring
+            if self._tuning_params():
+                fit_params = {}
+                class_weight = eval(
+                    self.util.config_val("MODEL", "class_weight", "False")
                 )
-                try:
-                    class_weight = eval(
-                        self.util.config_val("MODEL", "class_weight", "False")
-                    )
-                    if class_weight:
-                        self.util.debug("using class weight")
-                        self.clf.fit(
-                            feats,
-                            self.df_train[self.target],
-                            sample_weight=self.classes_weights,
-                        )
-                    else:
-                        self.clf.fit(feats, self.df_train[self.target])
-                except KeyError:
-                    self.clf.fit(feats, self.df_train[self.target])
-                self.util.debug(f"winner parameters: {self.clf.best_params_}")
+                if class_weight:
+                    self.util.debug("using class weight")
+                    fit_params["sample_weight"] = self.classes_weights
+                self._tune(feats, self.df_train[self.target], **fit_params)
             else:
                 class_weight = self.util.config_val("MODEL", "class_weight", False)
                 if class_weight:

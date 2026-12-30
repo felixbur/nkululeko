@@ -32,10 +32,16 @@ class XGB_model(Model):
         learning_rate = self.util.config_val("MODEL", "learning_rate", 0.3)
         subsample = self.util.config_val("MODEL", "subsample", 1.0)
 
-        xgb_params["n_estimators"] = int(n_estimators)
-        xgb_params["max_depth"] = int(max_depth)
-        xgb_params["learning_rate"] = float(learning_rate)
-        xgb_params["subsample"] = float(subsample)
+        # a parameter that is tuned has a list of values, see Model._tune()
+        tuned = self._tuning_params()
+        if "n_estimators" not in tuned:
+            xgb_params["n_estimators"] = int(n_estimators)
+        if "max_depth" not in tuned:
+            xgb_params["max_depth"] = int(max_depth)
+        if "learning_rate" not in tuned:
+            xgb_params["learning_rate"] = float(learning_rate)
+        if "subsample" not in tuned:
+            xgb_params["subsample"] = float(subsample)
 
         # Set random state for reproducibility
         xgb_params["random_state"] = 42
@@ -141,13 +147,17 @@ class XGB_model(Model):
             fit_params["sample_weight"] = classes_weights
 
         # Train the model
-        self.clf.fit(feats, labels, **fit_params)
+        if self._tuning_params():
+            self._tune(feats, labels, **fit_params)
+        else:
+            self.clf.fit(feats, labels, **fit_params)
 
         # Log information about the trained model
-        if hasattr(self.clf, "best_iteration"):
-            self.util.debug(f"Best iteration: {self.clf.best_iteration}")
-        if hasattr(self.clf, "best_score"):
-            self.util.debug(f"Best score: {self.clf.best_score}")
+        trained = getattr(self.clf, "best_estimator_", self.clf)
+        if hasattr(trained, "best_iteration"):
+            self.util.debug(f"Best iteration: {trained.best_iteration}")
+        if hasattr(trained, "best_score"):
+            self.util.debug(f"Best score: {trained.best_score}")
 
     def get_type(self):
         return "xgb"
