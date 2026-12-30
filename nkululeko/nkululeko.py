@@ -13,6 +13,7 @@ import numpy as np
 
 import nkululeko.experiment as exp
 from nkululeko.constants import VERSION
+from nkululeko.data.datasplitter import encode_labels
 from nkululeko.utils.errors import NkululukoError
 from nkululeko.utils.util import Util
 
@@ -63,9 +64,7 @@ def doit(config_file):
         # Integer-encode the target column only if the test set has labels.
         has_labels = expr.target in expr.df_test.columns
         if has_labels:
-            expr.df_test[expr.target] = expr.label_encoder.transform(
-                expr.df_test[expr.target]
-            )
+            encode_labels(expr.df_test, expr.target, expr.label_encoder, "Test", util)
         else:
             # Unlabeled test set: add a dummy column so model.predict() can run.
             expr.df_test[expr.target] = 0

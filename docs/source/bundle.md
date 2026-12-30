@@ -13,6 +13,7 @@ A bundle directory contains everything needed for inference:
 - `label_encoder.pkl` — the label encoder (for classification)
 - `feature_schema.json` — feature column names and dimensions
 - `README.md` — human-readable description
+- `model.pkl.sha256` etc. — checksums of the `.pkl` files. `infer` stops if a file doesn't match its checksum. This finds damaged files, but doesn't protect against bundles from untrusted sources, because anyone who changes a file can also change its checksum.
 
 This is the *native* format, which only Nkululeko can read. To run a model without Nkululeko, scikit-learn or PyTorch, or to publish it, export an [ONNX bundle](#onnx-bundles), which contains no pickle files.
 
@@ -102,8 +103,11 @@ my_polish_bundle/
 ├── manifest.json
 ├── inference.ini
 ├── model.pkl
+├── model.pkl.sha256
 ├── scaler.pkl
+├── scaler.pkl.sha256
 ├── label_encoder.pkl
+├── label_encoder.pkl.sha256
 ├── feature_schema.json
 └── README.md
 ```

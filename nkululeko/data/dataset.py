@@ -15,7 +15,7 @@ from nkululeko.plots import Plots
 from nkululeko.reporting.report_item import ReportItem
 from nkululeko.utils.dataframe import latest_source_csv_mtime, should_reuse_split
 from nkululeko.utils.targets import get_multi_targets
-from nkululeko.utils.util import Util
+from nkululeko.utils.util import Util, parse_bool
 
 
 class Dataset(ContextAware):
@@ -385,9 +385,9 @@ class Dataset(ContextAware):
                 res.append(abs(n - max))
             return res
 
-        reverse = eval(self.util.config_val_data(self.name, "reverse", "False"))
+        reverse = parse_bool(self.util.config_val_data(self.name, "reverse", "False"))
         if reverse:
-            max = eval(self.util.config_val_data(self.name, "reverse.max", "False"))
+            max = ast.literal_eval(self.util.config_val_data(self.name, "reverse.max", "False"))
             if max:
                 max = float(max)
             else:
@@ -494,10 +494,10 @@ class Dataset(ContextAware):
                 self.util.error(f"unknown split strategy: {split_strategy}")
 
         # check if train or test set should be ignored
-        as_test = eval(self.util.config_val_data(self.name, "as_test", "False"))
+        as_test = parse_bool(self.util.config_val_data(self.name, "as_test", "False"))
         if as_test:
             self.df_train = pd.DataFrame()
-        as_train = eval(self.util.config_val_data(self.name, "as_train", "False"))
+        as_train = parse_bool(self.util.config_val_data(self.name, "as_train", "False"))
         if as_train:
             self.df_test = pd.DataFrame()
 
@@ -631,11 +631,11 @@ class Dataset(ContextAware):
                 self.util.error(f"unknown split strategy: {split_strategy}")
 
         # check if train or test set should be ignored
-        as_test = eval(self.util.config_val_data(self.name, "as_test", "False"))
+        as_test = parse_bool(self.util.config_val_data(self.name, "as_test", "False"))
         if as_test:
             self.df_train = pd.DataFrame()
             self.df_dev = pd.DataFrame()
-        as_train = eval(self.util.config_val_data(self.name, "as_train", "False"))
+        as_train = parse_bool(self.util.config_val_data(self.name, "as_train", "False"))
         if as_train:
             self.df_test = pd.DataFrame()
             self.df_dev = pd.DataFrame()
@@ -968,7 +968,7 @@ class Dataset(ContextAware):
 
     def prepare_labels(self):
         # strategy = self.util.config_val("DATA", "strategy", "train_test")
-        only_tests = eval(self.util.config_val("DATA", "tests", "False"))
+        only_tests = ast.literal_eval(self.util.config_val("DATA", "tests", "False"))
         module = self.context.module
         if only_tests and module == "test":
             self.df_test = self.map_labels(self.df_test)

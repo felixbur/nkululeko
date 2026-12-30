@@ -8,6 +8,8 @@ build minimal configs directly (no network/download) and check that Model
 picks the backbone class matching config.model_type.
 """
 
+import pytest
+import torch
 from transformers import HubertConfig, HubertModel, Wav2Vec2Config, WavLMConfig, WavLMModel
 from transformers.models.wav2vec2.modeling_wav2vec2 import Wav2Vec2Model
 
@@ -53,3 +55,14 @@ class TestBackboneSelection:
         config = make_config(Wav2Vec2Config, model_type="some-future-architecture")
         model = Model(config)
         assert type(model.wav2vec2) is Wav2Vec2Model
+
+
+class TestForward:
+    @pytest.mark.parametrize("config_cls", [Wav2Vec2Config, WavLMConfig, HubertConfig])
+    @pytest.mark.parametrize("return_hidden", [False, True])
+    def test_all_backbones(self, config_cls, return_hidden):
+        """HuBERT doesn't return extract_features, which used to crash."""
+        model = Model(make_config(config_cls)).eval()
+        with torch.no_grad():
+            output = model(torch.randn(2, 400), return_hidden=return_hidden)
+        assert output.logits.shape == (2, 2)

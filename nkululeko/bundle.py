@@ -12,6 +12,7 @@ The bundle contains everything needed for inference:
     - label_encoder.pkl: the label encoder (for classification)
     - feature_schema.json: feature column names and dimensions
     - README.md: human-readable description
+    - *.pkl.sha256: checksums, which infer verifies before loading the .pkl files
 
 With --format onnx the bundle has a model.onnx with the scaler embedded
 instead of the pickle files, see nkululeko/onnx_bundle.py.
@@ -37,6 +38,7 @@ import audeer
 from nkululeko.constants import VERSION
 from nkululeko.experiment import Experiment
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.pickle_integrity import save_checksum, verify_checksum
 from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
@@ -310,6 +312,7 @@ def export_bundle(config_file, output_dir=None, bundle_format="native"):
             f"Model file not found: {model_path}. "
             "Ensure [MODEL] save = True was set during training."
         )
+    verify_checksum(model_path)
     if targets:
         # one estimator per target; those of an mlp share one network
         model_data = pickle.dumps(expr.runmgr.get_best_model().get_estimators())
@@ -343,6 +346,7 @@ def export_bundle(config_file, output_dir=None, bundle_format="native"):
     dest_model = os.path.join(output_dir, "model.pkl")
     with open(dest_model, "wb") as f:
         f.write(model_data)
+    save_checksum(dest_model)
     util.debug(f"  model -> {dest_model}")
 
     # 2. Save scaler
@@ -352,6 +356,7 @@ def export_bundle(config_file, output_dir=None, bundle_format="native"):
             dest_scaler = os.path.join(output_dir, "scaler.pkl")
             with open(dest_scaler, "wb") as f:
                 pickle.dump(scaler_obj, f)
+            save_checksum(dest_scaler)
             util.debug(f"  scaler -> {dest_scaler}")
         else:
             # No scaler object available, skip
@@ -365,6 +370,7 @@ def export_bundle(config_file, output_dir=None, bundle_format="native"):
         dest_le = os.path.join(output_dir, "label_encoder.pkl")
         with open(dest_le, "wb") as f:
             pickle.dump(label_encoder, f)
+        save_checksum(dest_le)
         util.debug(f"  label_encoder -> {dest_le}")
 
     # 4. Feature schema

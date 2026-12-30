@@ -570,8 +570,8 @@ class Model(ContextAware):
         with parallel_backend("threading", n_jobs=self.n_jobs):
             if self._tuning_params():
                 fit_params = {}
-                class_weight = eval(
-                    self.util.config_val("MODEL", "class_weight", "False")
+                class_weight = self.util.config_val_bool(
+                    "MODEL", "class_weight", False
                 )
                 if class_weight:
                     self.util.debug("using class weight")

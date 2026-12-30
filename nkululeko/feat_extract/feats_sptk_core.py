@@ -287,7 +287,7 @@ def compute_features(
         device: Device to use for computation
 
     Returns:
-        DataFrame with extracted features
+        DataFrame with extracted features, which may have missing values
     """
     if features_requested is None:
         features_requested = ["stft", "fbank"]
@@ -333,19 +333,7 @@ def compute_features(
     if not valid.all():
         emb_series = emb_series[valid]
     df = pd.DataFrame(emb_series.values.tolist(), index=emb_series.index)
-
-    # Fill NaN values with mean
-    for col in df.columns:
-        if df[col].isnull().values.any():
-            mean_val = df[col].mean()
-            if not np.isnan(mean_val):
-                df[col] = df[col].fillna(mean_val)
-            else:
-                df[col] = df[col].fillna(0)
-
-    df = df.astype(float)
-
-    return df
+    return df.astype(float)
 
 
 def compute_features_from_signal(

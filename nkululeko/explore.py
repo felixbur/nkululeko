@@ -75,6 +75,26 @@ def _should_reuse_saved_experiment(save_name, config, util):
     return not _saved_experiment_is_stale(save_name, config, util)
 
 
+def _check_options_without_target(util):
+    """Stop if the [EXPL] section has options that only work with a target."""
+    needs_target = [
+        option
+        for option in ("shap", "tsne", "umap", "pca")
+        if util.config_val_bool("EXPL", option, False)
+    ]
+    if util.wants_feature_distributions():
+        needs_target.append("feature_distributions")
+    if ast.literal_eval(
+        util.config_val("EXPL", "scatter", "False")
+    ) and not util.config_val("EXPL", "scatter.target", False):
+        needs_target.append("scatter without scatter.target")
+    if needs_target:
+        util.error(
+            "these [EXPL] options need a target in the [DATA] section: "
+            + ", ".join(needs_target)
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Call the nkululeko EXPLORE framework."
@@ -97,6 +117,8 @@ def main():
 
         config = configparser.ConfigParser()
         config.read(config_file)
+        if not config.has_option("DATA", "target"):
+            config["DATA"]["target"] = "none"
         expr = Experiment(config)
         module = "explore"
         expr.set_module(module)
@@ -149,14 +171,16 @@ def main():
             )
 
         # Check exploration settings regardless of whether experiment was loaded or not
-        plot_feats = eval(util.config_val("EXPL", "feature_distributions", "False"))
-        tsne_plot = eval(util.config_val("EXPL", "tsne", "False"))
-        umap_plot = eval(util.config_val("EXPL", "umap", "False"))
-        pca_plot = eval(util.config_val("EXPL", "pca", "False"))
-        scatter = eval(util.config_val("EXPL", "scatter", "False"))
-        shap = eval(util.config_val("EXPL", "shap", "False"))
+        plot_feats = util.wants_feature_distributions()
+        tsne_plot = util.config_val_bool("EXPL", "tsne", False)
+        umap_plot = util.config_val_bool("EXPL", "umap", False)
+        pca_plot = util.config_val_bool("EXPL", "pca", False)
+        scatter = ast.literal_eval(util.config_val("EXPL", "scatter", "False"))
+        shap = util.config_val_bool("EXPL", "shap", False)
         model_type = util.config_val("EXPL", "model", False)
-        plot_tree = eval(util.config_val("EXPL", "plot_tree", "False"))
+        plot_tree = util.config_val_bool("EXPL", "plot_tree", False)
+        if util.config_val("DATA", "target", "none") == "none":
+            _check_options_without_target(util)
 
         if (
             plot_feats

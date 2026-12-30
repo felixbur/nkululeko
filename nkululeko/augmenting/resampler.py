@@ -97,10 +97,7 @@ class Resampler:
                     "RESAMPLE", "target", "resampled.csv"
                 )
                 # remove encoded labels
-                target = self.util.config_val("DATA", "target", "emotion")
-                if "class_label" in self.df.columns:
-                    self.df = self.df.drop(columns=[target])
-                    self.df = self.df.rename(columns={"class_label": target})
+                self.df = self.util.check_class_label(self.df)
                 # save file
                 self.df.to_csv(target_file)
                 self.util.debug(

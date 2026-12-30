@@ -18,6 +18,7 @@ import pytest
 
 from nkululeko.constants import VERSION
 from nkululeko.experiment_context import ExperimentContext, use_context
+from nkululeko.utils.pickle_integrity import save_checksum, verify_checksum
 from nkululeko.utils.util import Util
 
 
@@ -342,6 +343,69 @@ class TestLoadBundle:
         assert bundle["label_encoder"] is not None
         assert bundle["feature_schema"]["num_features"] == 2
 
+        # the checksums are optional, but if there are any they have to match
+        save_checksum(str(tmp_path / "model.pkl"))
+        assert _load_bundle(str(tmp_path))["model_clf"] is not None
+        with open(tmp_path / "model.pkl", "wb") as f:
+            pickle.dump("not the exported model", f)
+        with pytest.raises(SystemExit):
+            _load_bundle(str(tmp_path))
+
+
+class TestExportBundle:
+    def test_writes_checksums(self, tmp_path):
+        """export_bundle() writes a checksum for every pickle file."""
+        from sklearn.preprocessing import LabelEncoder, StandardScaler
+
+        import nkululeko.bundle as bundle_module
+
+        model_path = tmp_path / "trained.model"
+        model_path.write_bytes(pickle.dumps({"weights": [1, 2]}))
+        save_checksum(str(model_path))
+        config = configparser.ConfigParser()
+        config["EXP"] = {"root": str(tmp_path), "name": "exp"}
+        config["DATA"] = {"databases": "['db']", "target": "emotion"}
+        config["FEATS"] = {"type": "['os']", "scale": "standard"}
+        config["MODEL"] = {"type": "svm"}
+        config_file = tmp_path / "exp.ini"
+        with open(config_file, "w") as f:
+            config.write(f)
+
+        class FakeExperiment:
+            def __init__(self, config):
+                self.context = ExperimentContext(config=config)
+                self.root, self.name = str(tmp_path), "exp"
+                self.labels = ["anger", "joy"]
+                self.label_encoder = LabelEncoder().fit(self.labels)
+                self.feats_train = pd.DataFrame({"f1": [1.0], "f2": [2.0]})
+                self.scaler_feats = MagicMock(scaler=StandardScaler())
+                self.runmgr = MagicMock()
+
+            def set_module(self, name):
+                """Nothing to do."""
+
+            def load(self, name):
+                """Nothing to do."""
+
+        out = tmp_path / "bundle"
+        with (
+            patch.object(bundle_module, "Experiment", FakeExperiment),
+            patch.object(bundle_module, "_get_scaler_obj", lambda e: StandardScaler()),
+            patch.object(
+                bundle_module, "_get_model_path", return_value=str(model_path)
+            ),
+            patch.object(Util, "get_save_name", return_value=str(model_path)),
+        ):
+            bundle_module.export_bundle(str(config_file), str(out))
+            for name in ("model", "scaler", "label_encoder"):
+                assert (out / f"{name}.pkl.sha256").is_file()
+                verify_checksum(str(out / f"{name}.pkl"))
+
+            # a model that was changed after the training is not exported
+            model_path.write_bytes(pickle.dumps({"weights": [3, 4]}))
+            with pytest.raises(ValueError, match="Checksum mismatch"):
+                bundle_module.export_bundle(str(config_file), str(out))
+
 
 class TestEncoding:
     """Text files are UTF-8, whatever the default of the system is (#526)."""
@@ -489,7 +553,7 @@ class TestPredictFromBundle:
         )
         feats = pd.DataFrame([[2.0, 3.0]], index=idx, columns=["f1", "f2"])
 
-        util = MagicMock()
+        util = Util("infer", has_config=False)
         results = _predict_from_bundle(feats, bundle, util)
 
         assert "predicted" in results.columns
@@ -550,11 +614,20 @@ class TestPredictFromBundle:
         )
         feats = pd.DataFrame([[2.0, 3.0]], index=idx, columns=["f1", "f2"])
 
-        util = MagicMock()
+        util = Util("infer", has_config=False)
         results = _predict_from_bundle(feats, bundle, util)
 
         assert "predicted" in results.columns
         assert isinstance(results.iloc[0]["predicted"], (float, np.floating))
+
+        # missing features are replaced by 0, with a warning
+        with patch.object(util, "warn") as warn:
+            with_nan = _predict_from_bundle(
+                feats.assign(f2=np.nan), bundle, util
+            )
+        with_zero = _predict_from_bundle(feats.assign(f2=0.0), bundle, util)
+        assert with_nan["predicted"].iloc[0] == with_zero["predicted"].iloc[0]
+        assert "1 NaN values (50.0% of data)" in warn.call_args[0][0]
 
 
 class TestSetupGlobConf:

@@ -5,12 +5,15 @@ segment a dataset with the Silero segmenter
 
 """
 
+import ast
+
 import audformat
 import pandas as pd
 import torch
 from audformat import segmented_index
 from tqdm import tqdm
 
+from nkululeko.segmenting.split import speech_in_sample
 from nkululeko.utils.util import Util
 
 # from nkululeko.constants import SAMPLING_RATE
@@ -32,7 +35,7 @@ class Silero_segmenter:
         self.no_testing = not_testing
         self.util = Util(has_config=not_testing)
 
-    def get_segmentation_simple(self, file):
+    def get_segmentation(self, file, min_length=0, max_length=None):
         (
             get_speech_timestamps,
             save_audio,
@@ -49,50 +52,18 @@ class Silero_segmenter:
         for entry in speech_timestamps:
             start = float(entry["start"] / SAMPLING_RATE)
             end = float(entry["end"] / SAMPLING_RATE)
-            files.append(file[0])
-            starts.append(start)
-            ends.append(end)
-        seg_index = segmented_index(files, starts, ends)
-        return seg_index
-
-    def get_segmentation(self, file, min_length, max_length):
-        (
-            get_speech_timestamps,
-            save_audio,
-            read_audio,
-            VADIterator,
-            collect_chunks,
-        ) = vad_utils
-        SAMPLING_RATE = 16000
-        wav = read_audio(file[0], sampling_rate=SAMPLING_RATE)
-        speech_timestamps = get_speech_timestamps(
-            wav, vad_model, sampling_rate=SAMPLING_RATE
-        )
-        files, starts, ends = [], [], []
-        for entry in speech_timestamps:
-            start = float(entry["start"] / SAMPLING_RATE)
-            end = float(entry["end"] / SAMPLING_RATE)
-            new_end = end
-            handled = False
-            while end - start > max_length:
-                new_end = start + max_length
-                if end - new_end < min_length:
-                    new_end = end
+            for part in speech_in_sample(start, end, file, min_length, max_length):
                 files.append(file[0])
-                starts.append(start)
-                ends.append(new_end)
-                start += max_length
-                handled = True
-            if not handled and end - start > min_length:
-                files.append(file[0])
-                starts.append(start)
-                ends.append(end)
+                starts.append(part[0])
+                ends.append(part[1])
         seg_index = segmented_index(files, starts, ends)
         return seg_index
 
     def segment_dataframe(self, df):
         dfs = []
-        max_length = eval(self.util.config_val("SEGMENT", "max_length", "False"))
+        max_length = ast.literal_eval(
+            self.util.config_val("SEGMENT", "max_length", "False")
+        )
         if max_length:
             if self.no_testing:
                 min_length = float(self.util.config_val("SEGMENT", "min_length", 2))
@@ -103,7 +74,7 @@ class Silero_segmenter:
             if max_length:
                 index = self.get_segmentation(file, min_length, max_length)
             else:
-                index = self.get_segmentation_simple(file)
+                index = self.get_segmentation(file)
             dfs.append(
                 pd.DataFrame(
                     values.to_dict(),

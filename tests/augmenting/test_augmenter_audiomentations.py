@@ -9,14 +9,20 @@ which isn't portable to Windows paths.
 """
 
 import configparser
+import os
 
 import audiofile
+import audiomentations
 import numpy as np
 import pandas as pd
 import pytest
 
 import nkululeko.glob_conf as glob_conf
-from nkululeko.augmenting.augmenter_audiomentations import AugmenterAudiomentations
+from nkululeko.augmenting.augmenter_audiomentations import (
+    AugmenterAudiomentations,
+    build_augmentation,
+)
+from nkululeko.utils.errors import NkululukoError
 
 
 @pytest.fixture(autouse=True)
@@ -101,3 +107,58 @@ class TestAugmenterAudiomentationsAugment:
 
         new_files = list(df_ret.index.get_level_values(0))
         assert len(set(new_files)) == 2
+
+
+class TestBuildAugmentation:
+    """[AUGMENT] augmentations used to be run with eval()."""
+
+    def test_builds_the_chain_of_the_example(self):
+        config = configparser.ConfigParser()
+        config.read(
+            os.path.join(
+                os.path.dirname(__file__), "../../examples/emodb_aug_train.ini"
+            )
+        )
+
+        chain = build_augmentation(config["AUGMENT"]["augmentations"])
+
+        assert isinstance(chain, audiomentations.Compose)
+        noise, shift, band_pass = chain.transforms
+        assert isinstance(noise, audiomentations.AddGaussianNoise)
+        assert noise.max_amplitude == 0.05
+        assert isinstance(shift, audiomentations.Shift)
+        assert shift.p == 0.5
+        assert isinstance(band_pass, audiomentations.BandPassFilter)
+
+    def test_builds_the_default_chain(self):
+        chain = AugmenterAudiomentations(_make_df(["f.wav"])).audioment
+        assert len(chain.transforms) == 5
+
+    def test_keeps_nested_chains_and_negative_numbers(self):
+        chain = build_augmentation(
+            "OneOf([Gain(min_gain_db=-12.0, max_gain_db=-3), Compose([Shift()])])"
+        )
+        assert chain.transforms[0].min_gain_db == -12.0
+        assert isinstance(chain.transforms[1], audiomentations.Compose)
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "__import__('os').system('touch {marker}')",
+            "Compose([Shift(p=open('{marker}', 'w').write('x'))])",
+            "Compose([open('{marker}', 'w')])",
+            "Compose([Shift(**dict(p=1))])",
+            "Compose([Shift(p=0.5)",
+            "Compose([NoSuchTransform()])",
+            "core.composition.Compose([])",
+            "Shift",
+        ],
+    )
+    def test_rejects_everything_else(self, tmp_path, expression):
+        marker = tmp_path / "executed"
+        glob_conf.config["AUGMENT"] = {
+            "augmentations": expression.replace("{marker}", str(marker))
+        }
+        with pytest.raises(NkululukoError, match="augmentations"):
+            AugmenterAudiomentations(_make_df(["f.wav"]))
+        assert not marker.exists()

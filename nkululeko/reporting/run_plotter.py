@@ -18,7 +18,7 @@ class Run_plotter:
         self.util = Util("run_plotter")
         self.format = self.util.config_val("PLOT", "format", "png")
         self.exp = experiment
-        self.titles = eval(self.util.config_val("PLOT", "titles", "True"))
+        self.titles = self.util.config_val_bool("PLOT", "titles", True)
 
     def get_compare(self, compare: str = "features", file_name: str = ""):
         parts = file_name.split("_")
@@ -41,7 +41,7 @@ class Run_plotter:
 
     def plot(self, compare_target: str = "features"):
         run_num = int(self.util.config_val("EXP", "runs", 1))
-        print_stats = eval(self.util.config_val("EXPL", "print_stats", "False"))
+        print_stats = self.util.config_val_bool("EXPL", "print_stats", False)
         plot_name = f"{self.exp.util.get_exp_name()}_runs_plot"
         # one up because of the runs
         results_dir = audeer.path(self.exp.util.get_path("res_dir"), "..")

@@ -277,6 +277,7 @@ Data augmentation options to artificially expand the training set.
   * result = augmented.csv
 * **augmentations**: select the augmentation methods for the audiomentation module. Default provided.
   * augmentations = Compose([AddGaussianNoise(min_amplitude=0.001, max_amplitude=0.05),Shift(p=0.5),BandPassFilter(min_center_freq=100.0, max_center_freq=6000),])
+  * only [audiomentations](https://github.com/iver56/audiomentations) transforms with plain values as arguments are allowed, no other Python code
 * **transformations**: select the augmentation methods for the auglib package. Defaults to ["room", "music", "noise", "babble", "crop", "cough"]. Each transform's external assets (a room-impulse-response set, music/speech clips, cough samples) are only downloaded the first time that specific transform is selected -- e.g. `transformations = ['noise', 'babble', 'room']` never touches the music assets.
   * transformations = ['music', 'room', 'cough']
   * possible values:
@@ -310,7 +311,7 @@ Audio segmentation settings for splitting recordings into smaller chunks (e.g., 
   * result = segmented.csv
 * **method**: select the model
   * method = [silero](https://github.com/snakers4/silero-vad)
-* **min_length**: the minimum length of rest samples (in seconds)
+* **min_length**: the minimum length of the rest after a segment was cut at *max_length* (in seconds). A shorter rest is added to the part before, which can then be longer than *max_length*. Short segments that were not cut are kept.
   * min_length = 2
 * **max_length**: the maximum length of segments; longer ones are cut here.  (in seconds)
   * max_length = 10 # if not set, original segmentation is used
@@ -322,7 +323,7 @@ Audio segmentation settings for splitting recordings into smaller chunks (e.g., 
   * audio_dir = segments
 * **sampling_rate**: resample exported audio segments to this rate in Hz; omit to preserve the original sample rate
   * sampling_rate = 16000
-* **include_silence_borders**: for the result file that represent the gaps between speech: include the borders?
+* **include_silence_borders**: for the result file that represent the gaps between speech: include the borders, i.e. the silence before the first and after the last speech segment of each file? Files without any speech are not listed.
   * include_silence_borders = False
 
 ### FEATS
@@ -449,6 +450,10 @@ Feature extraction settings. Multiple feature types can be combined by listing t
   * each feature gets one column per statistic, named `<feature>_<statistic>`; the statistics go into the automatic run name
 * **no_reuse**: don't re-use any feature files, but start fresh
   * no_reuse = False
+* **nan_strategy**: how to replace missing feature values; there is always a warning that tells how many values are replaced
+  * nan_strategy = zero
+  * possible values: zero, mean, median, drop (removes the samples)
+  * default: zero; the feature types `sptk`, `lfcc` and `cqcc` use mean
 * **fail_threshold**: abort feature extraction if the failure rate exceeds this ratio (0.0–1.0)
   * fail_threshold = 0.5
 * **features**: disregard all other features and only use the ones stated here. Applied to each feature type; a type with none of these features keeps all its features. To select features of one type only, use *os.features* or *praat.features*
@@ -694,7 +699,7 @@ Settings specific to `[MODEL] type = finetune` - finetuning a pretrained transfo
   * layer_pooling = weighted
   * possible values:
     * **last**: only the final encoder layer's hidden states (default)
-    * **weighted**: a learnable, softmax-normalized scalar per layer combines every layer's hidden states - the SUPERB-benchmark "weighted sum of hidden states" technique, useful when relevant signal isn't concentrated in the last layer
+    * **weighted**: a learnable, softmax-normalized scalar per layer combines every layer's hidden states - the SUPERB-benchmark "weighted sum of hidden states" technique, useful when relevant signal isn't concentrated in the last layer. Turns off LayerDrop (randomly skipping layers in training)
 * **warmup_ratio**: fraction of total training steps spent linearly ramping the learning rate up from 0 before the (also linear) decay begins
   * warmup_ratio = 0.1
   * default: 0 (no warmup at all - the full learning rate hits the head and pretrained backbone simultaneously from step 1)
@@ -763,8 +768,11 @@ Settings for the recurrent-network model types `[MODEL] type = lstm` (classifica
 
 Feature exploration and visualisation options, used by the `explore` module.
 
+If the data has no *target* yet (see the [DATA section](#data)), *value_counts* plots the distributions of the columns and their correlations with each other, and *scatter* needs *scatter.target*. *feature_distributions* and *shap* only work with a target.
+
 * **feature_distributions**: plot distributions for features and analyze importance
   * feature_distributions = False
+  * possible values: True, False; `all` and `top` mean the same as True
   * when speaker ids are available, a speaker-level distribution plot (feature averaged by mean) is also produced alongside the sample-level one, mirroring `value_counts`' existing speaker-level plot -- avoids significance tests being dominated by segment count rather than real effect size. One row per `(speaker, label)` for a classification target (a speaker with samples of more than one class contributes once per class); one row per speaker for a regression target (label and feature both averaged, since a continuous label varies per sample even within one speaker)
 * **ignore_gender**: ignore gender when plotting feature distribution
   * ignore_gender = False
@@ -817,9 +825,9 @@ Note: a generic *audmodel_pred* predictor also exists, reusing the same `FEATS.a
 
 Options for exporting the dataset (audio files and annotations) to a new location or format.
 
-* **target_root**: New root directory for the database, will be created
+* **target_root**: New root directory for the database, will be created. The former name of this option, *root*, still works.
   * target_root = ./exported_data/
-* **orig_root**: Path to folder that is parent to the original audio files
+* **orig_root**: Path to folder that is parent to the original audio files (default: the folder that contains all files)
   * orig_root = ../data/emodb/wav
 * **data_name**: Name for the CSV file
   * data_name = exported_database
@@ -872,7 +880,7 @@ Plot styling and output options for result figures.
 
 ### RESAMPLE
 
-Audio resampling settings for converting sample rates across a dataset.
+Audio resampling settings for converting sample rates across a dataset. A list of databases in the [DATA section](#data) is enough, no *target* is needed.
 
 * **replace**: whether samples should be replaced right where they are, or copies done and a new dataframe given
   * replace = False

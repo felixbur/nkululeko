@@ -1,5 +1,6 @@
 """Tests for nkululeko/utils/files.py — find_files and find_files_by_name."""
 
+import configparser
 import ntpath
 import os
 from pathlib import Path
@@ -7,7 +8,12 @@ from unittest.mock import patch
 
 import pytest
 
-from nkululeko.utils.files import find_files, find_files_by_name, mirror_relpath
+from nkululeko.utils.files import (
+    find_files,
+    find_files_by_name,
+    mirror_relpath,
+    temporary_config,
+)
 
 
 @pytest.fixture
@@ -196,3 +202,18 @@ class TestMirrorRelpath:
         rel_c = self._windows_mirror_relpath(r"C:\audio\f0.wav")
         rel_d = self._windows_mirror_relpath(r"D:\audio\f0.wav")
         assert rel_c != rel_d
+
+
+def test_temporary_configs_do_not_share_a_file():
+    """All experiments used to write to tmp.ini in the current folder."""
+    first, second = configparser.ConfigParser(), configparser.ConfigParser()
+    first["EXP"] = {"name": "first"}
+    second["EXP"] = {"name": "second"}
+    with temporary_config(first) as path1, temporary_config(second) as path2:
+        read = configparser.ConfigParser()
+        read.read(path1)
+        assert read["EXP"]["name"] == "first"
+        read.read(path2)
+        assert read["EXP"]["name"] == "second"
+    assert not os.path.exists(path1)
+    assert not os.path.exists(path2)

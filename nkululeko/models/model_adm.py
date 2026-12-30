@@ -8,6 +8,7 @@ Multi-stream neural model that detects synthesis artifacts using:
 - PhaseADM: phase-dynamics artifacts from STFT features
 """
 
+import ast
 import json
 import os
 import zlib
@@ -48,7 +49,9 @@ class ADMModel(Model):
         self.target = self.context.config["DATA"]["target"]
 
         # Manual seed
-        manual_seed = eval(self.util.config_val("MODEL", "random_seed", "False"))
+        manual_seed = ast.literal_eval(
+            self.util.config_val("MODEL", "random_seed", "False")
+        )
         if manual_seed:
             self.util.debug(f"seeding random to {manual_seed}")
             torch.manual_seed(int(manual_seed))

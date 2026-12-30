@@ -1,15 +1,61 @@
 # augmenter.py
+import ast
 import os
 
 import audeer
 import audiofile
+import audiomentations
 import pandas as pd
-from audiomentations import *  # noqa: F403
 from tqdm import tqdm
 
 from nkululeko.utils.dataframe import remap_augmented_index
 from nkululeko.utils.files import mirror_relpath
 from nkululeko.utils.util import Util
+
+
+def build_augmentation(expression):
+    """Create the transforms of an expression like ``Compose([Shift(p=0.5)])``.
+
+    The expression is not run as code: it can only create audiomentations
+    transforms, with numbers, strings, lists etc. or other transforms as arguments.
+
+    Args:
+        expression (str): The value of [AUGMENT] augmentations.
+
+    Returns:
+        The audiomentations transform.
+
+    Raises:
+        ValueError: If the expression contains anything else.
+    """
+    try:
+        tree = ast.parse(expression.strip(), mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"invalid syntax: {e.msg}") from e
+    if not isinstance(tree.body, ast.Call):
+        raise ValueError("expected a transform, e.g. Compose([Shift(p=0.5)])")
+    return _build_node(tree.body)
+
+
+def _build_node(node):
+    """Create the value of one node of the expression."""
+    if isinstance(node, ast.Call):
+        name = ast.unparse(node.func)
+        transform = getattr(audiomentations, name, None)
+        if not isinstance(node.func, ast.Name) or not isinstance(transform, type):
+            raise ValueError(f"{name} is not an audiomentations transform")
+        if any(keyword.arg is None for keyword in node.keywords):
+            raise ValueError(f"** is not supported in the arguments of {name}")
+        args = [_build_node(arg) for arg in node.args]
+        kwargs = {k.arg: _build_node(k.value) for k in node.keywords}
+        return transform(*args, **kwargs)
+    if isinstance(node, (ast.List, ast.Tuple)):
+        values = [_build_node(element) for element in node.elts]
+        return values if isinstance(node, ast.List) else tuple(values)
+    try:
+        return ast.literal_eval(node)
+    except ValueError as e:
+        raise ValueError(f"{ast.unparse(node)} is not supported") from e
 
 
 class AugmenterAudiomentations:
@@ -30,8 +76,11 @@ class AugmenterAudiomentations:
         #     ]
         # )
         defaults = 'Compose([AddGaussianNoise(min_amplitude=0.001, max_amplitude=0.05),Shift(p=0.5),BandPassFilter(min_center_freq=100.0, max_center_freq=6000),Limiter(min_threshold_db=-16.0,max_threshold_db=-6.0,threshold_mode="relative_to_signal_peak"),ClippingDistortion(),])'
-        audiomentations = self.util.config_val("AUGMENT", "augmentations", defaults)
-        self.audioment = eval(audiomentations)
+        expression = self.util.config_val("AUGMENT", "augmentations", defaults)
+        try:
+            self.audioment = build_augmentation(expression)
+        except ValueError as e:
+            self.util.error(f"[AUGMENT] augmentations: {e}")
 
     def changepath(self, fp, np):
         #        parent = os.path.dirname(fp).split('/')[-1]

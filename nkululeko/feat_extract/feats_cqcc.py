@@ -156,4 +156,4 @@ class CqccSet(Featureset):
             print(
                 f"WARNING: featureset: skipped {skipped} files that failed to load or extract CQCC features"
             )
-        return series_to_float_df(emb_series)
+        return self._fill_nan(series_to_float_df(emb_series))

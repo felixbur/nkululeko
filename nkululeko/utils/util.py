@@ -24,6 +24,28 @@ from nkululeko.experiment_context import get_context
 _log_lock = threading.Lock()
 
 
+def parse_bool(value):
+    """Parse a configuration value as a boolean, without running it as code.
+
+    Case, quotes and a trailing comment ("True # why") don't matter.
+
+    Args:
+        value: The configuration value.
+
+    Returns:
+        bool: The value.
+
+    Raises:
+        ValueError: If the value is neither true nor false.
+    """
+    text = str(value).split("#")[0].strip().strip("'\"").lower()
+    if text in ("true", "1", "yes"):
+        return True
+    if text in ("false", "0", "no", "none", ""):
+        return False
+    raise ValueError(f"expected True or False, but got: {value}")
+
+
 class _MessageOnlyFormatter(logging.Formatter):
     def format(self, record):
         return record.getMessage()
@@ -570,10 +592,29 @@ class Util(NamingMixin, StorageMixin, DataFrameMixin):
             default: The default value (bool or string).
 
         Returns:
-            bool: The boolean value of the config entry.
+            bool: The boolean value of the config entry. False, with a
+                warning, if the value is not a boolean.
         """
         val = self.config_val(section, key, str(default))
-        return str(val).strip().lower() in ("true", "1", "yes")
+        return self._to_bool(val, f"[{section}] {key}")
+
+    def _to_bool(self, value, name):
+        """Parse a value as a boolean and warn if it is not one."""
+        try:
+            return parse_bool(value)
+        except ValueError as e:
+            self.warn(f"{name}: {e}, using False")
+            return False
+
+    def wants_feature_distributions(self):
+        """True if [EXPL] feature_distributions asks for plots.
+
+        Besides True, the documentation also uses ``all`` and ``top``.
+        """
+        value = self.config_val("EXPL", "feature_distributions", "False")
+        if str(value).split("#")[0].strip().lower() in ("all", "top"):
+            return True
+        return self._to_bool(value, "[EXPL] feature_distributions")
 
     def config_val_list(self, section, key, default):
         """Get a config value parsed as a Python literal (e.g. a list or tuple).

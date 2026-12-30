@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import glob
+import hashlib
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 from typing import List
@@ -27,7 +30,44 @@ __all__ = [
     "concat_files",
     "safe_path",
     "mirror_relpath",
+    "temporary_config",
+    "sample_cache_name",
 ]
+
+
+def sample_cache_name(file, *keys):
+    """Return a file name without extension to cache a result for an audio file.
+
+    Files with the same name in different folders get different names.
+
+    Args:
+        file: path of the audio file.
+        keys: everything else that the result depends on, for example the start
+            and the end of the segment.
+    """
+    key = "\n".join(str(k) for k in (file, *keys))
+    digest = hashlib.md5(key.encode("utf-8")).hexdigest()
+    return f"{os.path.splitext(os.path.basename(str(file)))[0]}_{digest}"
+
+
+@contextlib.contextmanager
+def temporary_config(config):
+    """Write a configuration to a temporary file and return its path.
+
+    Each call uses its own file, so that experiments that are started in the
+    same folder don't read each other's configuration.
+
+    Args:
+        config: the ConfigParser object to write.
+
+    Yields:
+        str: path to the file, which is removed afterwards.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "tmp.ini")
+        with open(path, "w") as config_file:
+            config.write(config_file)
+        yield path
 
 
 def find_files(

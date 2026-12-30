@@ -29,6 +29,7 @@ import pandas as pd
 from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.constants import AUDIO_EXTS, VERSION
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.pickle_integrity import verify_checksum
 from nkululeko.utils.targets import normalize_targets
 from nkululeko.utils.util import Util
 
@@ -66,12 +67,15 @@ def _load_pickle(path, what):
 
     A bundle that lists an artifact in its manifest but is missing or has a
     corrupt file is treated as a bundle integrity error rather than allowing
-    inference to silently proceed (which can change predictions).
+    inference to silently proceed (which can change predictions). The same goes
+    for a file that doesn't match its checksum; bundles of older versions have
+    no checksums, which only gives a warning.
     """
     path = safe_path(path)
     if not os.path.isfile(path):
         _fail(f"bundle integrity error: {what} file not found: {path}")
     try:
+        verify_checksum(path)
         with open(path, "rb") as f:
             return pickle.load(f)
     except (
@@ -296,8 +300,8 @@ def _predict_from_bundle(feats, bundle, util):
         scaled = scaler.transform(feats.values)
         feats = pd.DataFrame(scaled, index=feats.index, columns=feats.columns)
 
-    # Replace NaNs
-    feats = feats.fillna(0)
+    # Replace NaNs, like the models do by default
+    feats = util.handle_nan(feats, context="inference features", strategy="zero")
 
     targets = manifest.get("targets")
     if not targets:

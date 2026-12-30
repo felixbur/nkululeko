@@ -27,6 +27,8 @@ import seaborn as sn
 from nkululeko.aug_train import doit as aug_train
 from nkululeko.nkululeko import doit as nkulu
 from nkululeko.utils.errors import NkululukoError
+from nkululeko.utils.files import temporary_config
+from nkululeko.utils.util import parse_bool
 
 
 def _truthy(value):
@@ -108,7 +110,7 @@ def _copy_cached_features(src_dir, dst_dir):
 
 
 def _run_cell(cell_config, cell_store, feat_cache_dir, reuse_features, error_context):
-    """Run one cell of a multidb-style experiment: write it to tmp.ini, seed
+    """Run one cell of a multidb-style experiment: write it to a temporary file, seed
     its store dir with cached whole-database features, dispatch to
     aug_train/nkulu, and (on success) copy any newly extracted features back
     to the shared cache. Shared by main()'s N x N loop and _run_lodo()'s fold
@@ -118,16 +120,14 @@ def _run_cell(cell_config, cell_store, feat_cache_dir, reuse_features, error_con
     Returns (result, last_epoch) on success, or None if the cell raised
     NkululukoError (already printed as "ERROR: skipping <error_context> ...").
     """
-    tmp_config = "tmp.ini"
-    with open(tmp_config, "w") as tmp_file:
-        cell_config.write(tmp_file)
     if reuse_features:
         _copy_cached_features(feat_cache_dir, cell_store)
     try:
-        if cell_config.has_section("AUGMENT"):
-            result, last_epoch = aug_train(tmp_config)
-        else:
-            result, last_epoch = nkulu(tmp_config)
+        with temporary_config(cell_config) as tmp_config:
+            if cell_config.has_section("AUGMENT"):
+                result, last_epoch = aug_train(tmp_config)
+            else:
+                result, last_epoch = nkulu(tmp_config)
     except NkululukoError as e:
         # A single cell's data/config problem (e.g. a split leaving
         # train/test label sets that don't overlap) shouldn't abort the
@@ -165,10 +165,7 @@ def main():
         config.read(config_file)
         datasets = config["EXP"]["databases"]
         datasets = ast.literal_eval(datasets)
-        try:
-            use_splits = eval(config["EXP"]["use_splits"])
-        except KeyError:
-            use_splits = False
+        use_splits = parse_bool(config.get("EXP", "use_splits", fallback="False"))
         dim = len(datasets)
         results = np.zeros(dim * dim).reshape([dim, dim])
         last_epochs = np.zeros(dim * dim).reshape([dim, dim])

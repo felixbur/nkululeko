@@ -40,7 +40,7 @@ class DummyUtil:
 
 
 def build(patience, evals_per_epoch=5):
-    fake_self = types.SimpleNamespace(util=DummyUtil(patience))
+    fake_self = types.SimpleNamespace(util=DummyUtil(patience), log_root="log")
     return TunedModel._build_callbacks(fake_self, evals_per_epoch), fake_self.util
 
 

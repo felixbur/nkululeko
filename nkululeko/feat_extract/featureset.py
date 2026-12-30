@@ -108,6 +108,26 @@ class Featureset(ContextAware):
             threshold = min(max(threshold, 0.0), 1.0)
         return threshold
 
+    def _fill_nan(self, df, allow_drop=True):
+        """Replace missing feature values, with a warning.
+
+        For feature types that fill them with the mean of the column, unless
+        [FEATS] nan_strategy is set.
+
+        Args:
+            df (pd.DataFrame): The extracted features.
+            allow_drop (bool): Whether the strategy ``drop`` may remove rows.
+
+        Returns:
+            pd.DataFrame: The features without missing values.
+        """
+        return self.util.handle_nan(
+            df.astype(float),
+            context=f"{self.feats_type} features",
+            strategy=self.util.config_val("FEATS", "nan_strategy", "mean"),
+            allow_drop=allow_drop,
+        )
+
     def _extract_embeddings_with_error_handling(self, extract_fn, frame_step=None):
         """Process each file with extract_fn, skip failures, return filtered DataFrame.
 

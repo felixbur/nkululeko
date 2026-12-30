@@ -87,13 +87,12 @@ def read_audio(file, sample_rate, offset=None, duration=None):
 
 
 def series_to_float_df(emb_series):
-    """Convert a series of feature dictionaries to a float DataFrame."""
+    """Convert a series of feature dictionaries to a float DataFrame.
+
+    Files without features are left out, missing values are kept.
+    """
     valid = emb_series.notna()
     if not valid.all():
         emb_series = emb_series[valid]
     df = pd.DataFrame(emb_series.values.tolist(), index=emb_series.index)
-    for col in df.columns:
-        if df[col].isnull().values.any():
-            mean_val = df[col].mean()
-            df[col] = df[col].fillna(mean_val if not np.isnan(mean_val) else 0)
     return df.astype(float)

@@ -10,6 +10,7 @@ import numpy as np
 from nkululeko.augment import doit as augment
 from nkululeko.constants import VERSION
 import nkululeko.experiment as exp
+from nkululeko.utils.files import temporary_config
 from nkululeko.utils.util import Util
 
 
@@ -52,10 +53,8 @@ def doit(config_file):
     # test files would be augmented too, and added to the training data
     config["DATA"]["sample_selection"] = "train"
     config["AUGMENT"]["result"] = f"./{result_file}"
-    tmp_config = "tmp.ini"
-    with open(tmp_config, "w") as config_file:
-        config.write(config_file)
-    augment(tmp_config)
+    with temporary_config(config) as tmp_config:
+        augment(tmp_config)
     databases = ast.literal_eval(config["DATA"]["databases"])
     aug_name = f"aug_{augmentings}"
     databases.append(aug_name)

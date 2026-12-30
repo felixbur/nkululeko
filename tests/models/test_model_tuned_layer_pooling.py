@@ -8,8 +8,9 @@ paralinguistic/prosodic signal is often concentrated in earlier or middle
 layers, not necessarily the last one.
 """
 
+import pytest
 import torch
-from transformers import Wav2Vec2Config
+from transformers import HubertConfig, Wav2Vec2Config, WavLMConfig
 
 from nkululeko.models.model_tuned import Model
 from tests.models.test_model_tuned_backbone import make_config
@@ -113,3 +114,13 @@ class TestWeightedLayerSum:
 
         assert weights.grad is not None
         assert not torch.all(weights.grad == 0)
+
+
+@pytest.mark.parametrize("config_cls", [Wav2Vec2Config, WavLMConfig, HubertConfig])
+def test_weighted_pooling_in_training_mode(config_cls):
+    """Regression: with transformers 5, LayerDrop leaves out the hidden states
+    of the skipped layers, which crashed the weighted sum."""
+    config = make_config(config_cls, layer_pooling="weighted", layerdrop=0.9)
+    model = Model(config).train()
+    for _ in range(5):
+        assert model(torch.randn(1, 400)).logits.shape == (1, 2)

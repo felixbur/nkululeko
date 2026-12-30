@@ -39,6 +39,44 @@ from nkululeko.utils.files import find_files
 from nkululeko.utils.util import Util
 
 
+def _select_samples(expr, util, sample_selection):
+    """Return the samples of the experiment that should be resampled."""
+    if sample_selection == "all" and expr.target in (None, "none"):
+        # without a target there are no labels to prepare, and no need to split
+        return pd.concat([d.df for d in expr.datasets.values()])
+
+    # Split into train and test (and dev, if EXP.traindevtest is set)
+    expr.fill_train_and_tests()
+    has_dev = expr.df_dev is not None and not expr.df_dev.empty
+    dev_shape_msg = f", dev shape: {expr.df_dev.shape}" if has_dev else ""
+    util.debug(
+        f"train shape : {expr.df_train.shape}, test shape:"
+        f" {expr.df_test.shape}{dev_shape_msg}"
+    )
+
+    if sample_selection == "all":
+        dfs = [expr.df_train, expr.df_test]
+        if has_dev:
+            dfs.append(expr.df_dev)
+        return pd.concat(dfs)
+    elif sample_selection == "train":
+        return expr.df_train
+    elif sample_selection == "test":
+        return expr.df_test
+    elif sample_selection == "dev":
+        if not has_dev:
+            util.error(
+                "no dev split available (requires EXP.traindevtest = True"
+                " and a database with split_strategy = dev)"
+            )
+        return expr.df_dev
+    else:
+        util.error(
+            f"unknown selection specifier {sample_selection}, should be [all |"
+            " train | test | dev]"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Call the nkululeko RESAMPLE framework."
@@ -96,6 +134,8 @@ def main():
             # Load one configuration per experiment
             config = configparser.ConfigParser()
             config.read(config_file)
+            if not config.has_section("EXP"):
+                config["EXP"] = {"root": "./", "name": "resample"}
             # Create a new experiment
             expr = Experiment(config)
             module = "resample"
@@ -114,40 +154,11 @@ def main():
             # Load the data
             expr.load_datasets()
 
-            # Split into train and test (and dev, if EXP.traindevtest is set)
-            expr.fill_train_and_tests()
-            has_dev = expr.df_dev is not None and not expr.df_dev.empty
-            dev_shape_msg = f", dev shape: {expr.df_dev.shape}" if has_dev else ""
-            util.debug(
-                f"train shape : {expr.df_train.shape}, test shape:"
-                f" {expr.df_test.shape}{dev_shape_msg}"
-            )
-
             sample_selection = util.config_val("EXP", "sample_selection", "all")
-            if sample_selection == "all":
-                dfs = [expr.df_train, expr.df_test]
-                if has_dev:
-                    dfs.append(expr.df_dev)
-                df = pd.concat(dfs)
-            elif sample_selection == "train":
-                df = expr.df_train
-            elif sample_selection == "test":
-                df = expr.df_test
-            elif sample_selection == "dev":
-                if not has_dev:
-                    util.error(
-                        "no dev split available (requires EXP.traindevtest = True"
-                        " and a database with split_strategy = dev)"
-                    )
-                df = expr.df_dev
-            else:
-                util.error(
-                    f"unknown selection specifier {sample_selection}, should be [all |"
-                    " train | test | dev]"
-                )
+            df = _select_samples(expr, util, sample_selection)
             util.debug(f"resampling {sample_selection}: {df.shape[0]} samples")
             replace = util.config_val("RESAMPLE", "replace", "False")
-            rs = Resampler(df, replace=replace)
+            rs = Resampler(df, replace=replace, not_testing=False)
             rs.resample()
     except NkululukoError as e:
         print(str(e))

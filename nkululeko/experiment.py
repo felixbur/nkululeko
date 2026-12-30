@@ -12,7 +12,7 @@ import pandas as pd
 from nkululeko.constants import COL_SPEAKER
 from nkululeko.data.dataset import Dataset
 from nkululeko.data.dataset_csv import Dataset_CSV
-from nkululeko.data.datasplitter import Datasplitter
+from nkululeko.data.datasplitter import Datasplitter, encode_labels
 from nkululeko.experiment_context import (
     ExperimentContext,
     bind_experiment_context,
@@ -63,9 +63,9 @@ class Experiment:
             self.context.targets = normalize_targets(self.context.config)
         except ValueError as e:
             self.util.error(e)
-        self.split3 = eval(self.util.config_val("EXP", "traindevtest", "False"))
+        self.split3 = self.util.config_val_bool("EXP", "traindevtest", False)
         self.context.split3 = self.split3
-        fresh_report = eval(self.util.config_val("REPORT", "fresh", "False"))
+        fresh_report = self.util.config_val_bool("REPORT", "fresh", False)
         if not fresh_report:
             try:
                 report_path = os.path.join(self.data_dir, "report.pkl")
@@ -116,7 +116,7 @@ class Experiment:
         with open(report_path, "wb") as handle:
             pickle.dump(self.report, handle)
         save_checksum(report_path)
-        if eval(self.util.config_val("REPORT", "show", "False")):
+        if self.util.config_val_bool("REPORT", "show", False):
             self.report.print()
         if self.util.config_val("REPORT", "latex", False):
             self.report.export_latex()
@@ -162,6 +162,7 @@ class Experiment:
         self.util.debug(f"target: {self.target}")
         # print keys/column
         dbs = ",".join(list(self.datasets.keys()))
+        self.datasplitter = Datasplitter(self.datasets, context=self.context)
         # Support both None and 'none' for backward compatibility
         if self.target is None or self.target == "none":
             self.util.debug(f"loaded databases {dbs}")
@@ -177,7 +178,6 @@ class Experiment:
         self.util.debug(f"Labels (from database): {auto_labels}")
         self.context.labels = self.labels
         self.util.debug(f"loaded databases {dbs}")
-        self.datasplitter = Datasplitter(self.datasets, context=self.context)
 
     def _import_csv(self, storage):
         return read_cached_df(storage, self.target)
@@ -195,7 +195,7 @@ class Experiment:
             self.util.error("DATA.tests is not supported with several targets yet")
         test_dbs = ast.literal_eval(self.context.config["DATA"]["tests"])
         self.df_test = pd.DataFrame()
-        start_fresh = eval(self.util.config_val("DATA", "no_reuse", "False"))
+        start_fresh = self.util.config_val_bool("DATA", "no_reuse", False)
         store = self.util.get_path("store")
         storage_test = f"{store}extra_testdf.csv"
         # Only use the cached (integer-encoded) CSV when encode=True
@@ -239,20 +239,9 @@ class Experiment:
                 # informative string class_label that must not be clobbered.
                 if "class_label" not in self.df_test.columns:
                     self.df_test["class_label"] = self.df_test[self.target]
-                try:
-                    self.df_test[self.target] = self.label_encoder.transform(
-                        self.df_test[self.target]
-                    )
-                except ValueError:
-                    test_labels = set(self.df_test[self.target].unique())
-                    train_labels = set(self.label_encoder.classes_)
-                    unseen = test_labels - train_labels
-                    self.util.error(
-                        f"Test set contains labels not seen in training: "
-                        f"{unseen}. Training labels are: {train_labels}. "
-                        f"Consider using a combined split strategy or "
-                        f"filtering unseen labels."
-                    )
+                encode_labels(
+                    self.df_test, self.target, self.label_encoder, "Test", self.util
+                )
                 self.df_test.to_csv(storage_test)
 
     def fill_train_and_tests(self):
@@ -560,9 +549,7 @@ class Experiment:
 
     def analyse_features(self, needs_feats):
         """Do a feature exploration."""
-        plot_feats = eval(
-            self.util.config_val("EXPL", "feature_distributions", "False")
-        )
+        plot_feats = self.util.wants_feature_distributions()
         sample_selection = self.util.config_val("EXP", "sample_selection", "all")
         # get the data labels
         if sample_selection == "all":
@@ -582,14 +569,14 @@ class Experiment:
         self.util.debug(f"sampling selection: {sample_selection}")
         if self.util.config_val("EXPL", "value_counts", False):
             self.plot_distribution(df_labels)
-        print_colvals = eval(self.util.config_val("EXPL", "print_colvals", "False"))
+        print_colvals = self.util.config_val_bool("EXPL", "print_colvals", False)
         if print_colvals:
             self.util.debug(f"columns in data: {df_labels.columns}")
             for col in df_labels.columns:
                 self.util.debug(f"{col}: {df_labels[col].unique()}")
 
         # check if data should be shown with the spotlight data visualizer
-        spotlight = eval(self.util.config_val("EXPL", "spotlight", "False"))
+        spotlight = self.util.config_val_bool("EXPL", "spotlight", False)
         if spotlight:
             self.util.debug("opening spotlight tab in web browser")
             from renumics import spotlight
@@ -618,7 +605,7 @@ class Experiment:
             sample_selection, df_labels, df_feats, context=self.context
         )
         # check if SHAP features should be analysed
-        shap = eval(self.util.config_val("EXPL", "shap", "False"))
+        shap = self.util.config_val_bool("EXPL", "shap", False)
         if shap:
             feat_analyser.analyse_shap(self.runmgr.get_best_model())
 
@@ -626,7 +613,9 @@ class Experiment:
             feat_analyser.analyse()
 
         # check if a scatterplot should be done
-        list_of_dimreds = eval(self.util.config_val("EXPL", "scatter", "False"))
+        list_of_dimreds = ast.literal_eval(
+            self.util.config_val("EXPL", "scatter", "False")
+        )
 
         # Priority: use [EXPL][scatter.target] if available, otherwise use [DATA][target] value
         if (
@@ -685,7 +674,7 @@ class Experiment:
                         )
 
         # check if t-SNE plot should be generated
-        tsne = eval(self.util.config_val("EXPL", "tsne", "False"))
+        tsne = self.util.config_val_bool("EXPL", "tsne", False)
         if tsne:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -695,7 +684,7 @@ class Experiment:
             plots.scatter_plot(df_feats, df_labels, target_column, "tsne")
 
         # check if UMAP plot should be generated
-        umap_plot = eval(self.util.config_val("EXPL", "umap", "False"))
+        umap_plot = self.util.config_val_bool("EXPL", "umap", False)
         if umap_plot:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -705,7 +694,7 @@ class Experiment:
             plots.scatter_plot(df_feats, df_labels, target_column, "umap")
 
         # check if PCA plot should be generated
-        pca_plot = eval(self.util.config_val("EXPL", "pca", "False"))
+        pca_plot = self.util.config_val_bool("EXPL", "pca", False)
         if pca_plot:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -879,7 +868,9 @@ class Experiment:
             f.close()
         except EOFError as eof:
             self.util.error(f"can't open file {filename}: {eof}")
+        # keep the current configuration, e.g. for the databases in DATA.tests
         tmp_dict.pop("context", None)
+        tmp_dict.pop("util", None)
         self.__dict__.update(tmp_dict)
         self.context = context
         self.context.labels = self.labels

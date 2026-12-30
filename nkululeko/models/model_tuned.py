@@ -117,6 +117,29 @@ class TunedModel(BaseModel):
         return "eval_strategy" if "eval_strategy" in params else "evaluation_strategy"
 
     @staticmethod
+    def _adapt_training_kwargs(kwargs):
+        """Drop or rename TrainingArguments kwargs that transformers 5 removed.
+
+        ``logging_dir`` is then set in _build_callbacks(), and
+        ``overwrite_output_dir`` is not needed any more.
+        """
+        params = inspect.signature(transformers.TrainingArguments.__init__).parameters
+        kwargs = dict(kwargs)
+        if "warmup_ratio" not in params:
+            # warmup_steps takes a ratio now, but only if it is below 1
+            kwargs["warmup_steps"] = min(kwargs.pop("warmup_ratio"), 1 - 1e-9)
+        for name in ("logging_dir", "overwrite_output_dir"):
+            if name not in params:
+                del kwargs[name]
+        return kwargs
+
+    @staticmethod
+    def _processor_key():
+        """Name of the Trainer kwarg for the processor, formerly ``tokenizer``."""
+        params = inspect.signature(transformers.Trainer.__init__).parameters
+        return "processing_class" if "processing_class" in params else "tokenizer"
+
+    @staticmethod
     def _random_seed():
         """A fresh random seed for TrainingArguments, not tied to any fixed value.
 
@@ -150,7 +173,11 @@ class TunedModel(BaseModel):
         """
         callbacks = []
         try:
-            callbacks.append(transformers.integrations.TensorBoardCallback())
+            tensorboard = transformers.integrations.TensorBoardCallback()
+            if hasattr(tensorboard, "logging_dir"):
+                # transformers 5 has no TrainingArguments.logging_dir
+                tensorboard.logging_dir = self.log_root
+            callbacks.append(tensorboard)
         except RuntimeError:
             self.util.debug(
                 "finetune: tensorboard not installed, skipping TensorBoardCallback"
@@ -355,7 +382,9 @@ class TunedModel(BaseModel):
         freeze_layers never freezes the entire (possibly truncated) backbone,
         leaving at least one encoder layer trainable.
         """
-        if self.num_layers is not None and not (0 < self.num_layers <= original_num_layers):
+        if self.num_layers is not None and not (
+            0 < self.num_layers <= original_num_layers
+        ):
             self.util.error(
                 f"num_layers={self.num_layers} must be between 1 and the "
                 f"pretrained model's {original_num_layers} encoder layers"
@@ -395,7 +424,9 @@ class TunedModel(BaseModel):
         for layer in layers[:freeze_layers]:
             for param in layer.parameters():
                 param.requires_grad = False
-        self.util.debug(f"froze the first {min(freeze_layers, len(layers))} encoder layers")
+        self.util.debug(
+            f"froze the first {min(freeze_layers, len(layers))} encoder layers"
+        )
 
     def _init_emotion2vec_model(self, pretrained_model):
         """Initialize emotion2vec model for finetuning."""
@@ -787,7 +818,9 @@ class TunedModel(BaseModel):
             overwrite_output_dir=True,
         )
         training_kwargs[self._eval_strategy_key()] = "steps"
-        training_args = transformers.TrainingArguments(**training_kwargs)
+        training_args = transformers.TrainingArguments(
+            **self._adapt_training_kwargs(training_kwargs)
+        )
 
         trainer_kwargs = {
             "model": self.model,
@@ -800,7 +833,7 @@ class TunedModel(BaseModel):
         }
 
         if self.processor is not None:
-            trainer_kwargs["tokenizer"] = self.processor.feature_extractor
+            trainer_kwargs[self._processor_key()] = self.processor.feature_extractor
 
         trainer = Trainer(**trainer_kwargs)
 
@@ -1121,6 +1154,10 @@ class Model(Wav2Vec2PreTrainedModel):
         # output_hidden_states), matching the length of that tuple exactly.
         self.layer_pooling_mode = getattr(config, "layer_pooling", "last")
         if self.layer_pooling_mode == "weighted":
+            # LayerDrop randomly skips layers in training, and transformers 5
+            # returns no hidden states for these, so that the layer weights
+            # wouldn't match (see also HFWav2Vec2Frontend in model_aasist_core.py)
+            self.wav2vec2.config.layerdrop = 0.0
             self.layer_weights = torch.nn.Parameter(
                 torch.zeros(config.num_hidden_layers + 1)
             )
@@ -1129,7 +1166,9 @@ class Model(Wav2Vec2PreTrainedModel):
         # can't just assume config.hidden_size the way "mean" pooling allows.
         self.pooling_mode = getattr(config, "pooling", "mean")
         pooled_dim = (
-            config.hidden_size * 2 if self.pooling_mode == "meanvar" else config.hidden_size
+            config.hidden_size * 2
+            if self.pooling_mode == "meanvar"
+            else config.hidden_size
         )
         self.head = ModelHead(config, input_dim=pooled_dim)
         self.is_classifier = config.is_classifier
@@ -1204,7 +1243,8 @@ class Model(Wav2Vec2PreTrainedModel):
             attention_mask=attention_mask,
             output_hidden_states=(self.layer_pooling_mode == "weighted"),
         )
-        cnn_features = outputs.extract_features
+        # HuBERT doesn't return the output of its convolutional layers
+        cnn_features = getattr(outputs, "extract_features", None)
         if self.layer_pooling_mode == "weighted":
             hidden_states_framewise = self._weighted_layer_sum(
                 outputs.hidden_states, self.layer_weights
@@ -1225,8 +1265,9 @@ class Model(Wav2Vec2PreTrainedModel):
             logits = torch.softmax(logits, dim=1)
 
         if return_hidden:
-            # make time last axis
-            cnn_features = torch.transpose(cnn_features, 1, 2)
+            if cnn_features is not None:
+                # make time last axis
+                cnn_features = torch.transpose(cnn_features, 1, 2)
             if self.is_classifier:
                 return ModelOutput(
                     logits=logits,

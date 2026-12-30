@@ -5,6 +5,7 @@ import configparser
 import os
 from unittest.mock import MagicMock, patch
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -160,3 +161,55 @@ class TestPlotDistributionsStats:
         with open(res_file) as f:
             lines = [l for l in f.read().splitlines() if l.startswith("overall:")]
         assert len(lines) == 1, f"Expected 1 overall: line, got {len(lines)}"
+
+
+class TestAttributeSelection:
+    """Which plots are made for EXPL.value_counts."""
+
+    def _plot_names(self, tmp_path, df, value_counts):
+        from nkululeko.plots import Plots
+
+        glob_conf.config["EXPL"]["value_counts"] = value_counts
+        folder = f"{tmp_path}/a/b/"
+        os.makedirs(folder)
+        with (
+            patch("nkululeko.utils.util.Util.get_path", return_value=folder),
+            patch.object(Plots, "save_plot") as save_plot,
+        ):
+            Plots().plot_distributions(df)
+        plt.close("all")
+        return [call.args[3] for call in save_plot.call_args_list]
+
+    def test_target_in_the_list_does_not_stop_the_other_plots(self, tmp_path):
+        value_counts = "[['emotion'], ['emotion', 'age'], ['gender']]"
+        names = self._plot_names(tmp_path, _make_df(), value_counts)
+        assert names == ["class_label_distribution", "emotion-gender"]
+
+    def test_without_target(self, tmp_path):
+        glob_conf.config["DATA"]["target"] = "none"
+        df = _make_df().drop(columns="class_label")
+        df["duration"] = df["age"] / 2
+        value_counts = (
+            "[['gender'], ['age'], ['gender', 'age'], ['age', 'gender'],"
+            " ['age', 'duration'], ['gender', 'gender2']]"
+        )
+        df["gender2"] = df["gender"].iloc[::-1].values
+        names = self._plot_names(tmp_path, df, value_counts)
+        assert names == [
+            "gender_distribution",
+            "age_discreet",
+            "age_distribution",
+            "gender-age",
+            "age-gender",
+            "age-duration",
+            "gender-gender2",
+        ]
+
+
+def test_plot_durations_without_samples():
+    """nkululeko.segment plots the silent gaps, but there may be none."""
+    from nkululeko.plots import Plots
+
+    df = pd.DataFrame({"class_label": [], "duration": []})
+    Plots().plot_durations(df, "silence_durations", "all")
+    glob_conf.report.add_item.assert_not_called()

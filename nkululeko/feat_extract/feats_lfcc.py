@@ -168,4 +168,4 @@ class LfccSet(Featureset):
             print(
                 f"WARNING: featureset: skipped {skipped} files that failed to load or extract LFCC features"
             )
-        return series_to_float_df(emb_series)
+        return self._fill_nan(series_to_float_df(emb_series))

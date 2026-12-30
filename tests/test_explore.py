@@ -4,6 +4,8 @@ import os
 import tempfile
 from unittest.mock import MagicMock
 
+import audiofile
+import numpy as np
 import pytest
 
 
@@ -181,3 +183,44 @@ class TestShouldReuseSavedExperiment:
             config = {"DATA": {"databases": "['mydb']"}}
 
             assert not _should_reuse_saved_experiment(save_path, config, util)
+
+
+class TestExploreWithoutTarget:
+    """Data that has no labels yet can be explored."""
+
+    def _run(self, tmp_path, monkeypatch, target, expl):
+        import nkululeko.explore as explore_mod
+
+        monkeypatch.chdir(tmp_path)
+        rng = np.random.default_rng(0)
+        rows = [f"{i}.wav,s{i % 3},{rng.random()}" for i in range(8)]
+        for i in range(8):
+            audiofile.write(f"{i}.wav", rng.random(1600).astype("float32"), 16000)
+        (tmp_path / "x.csv").write_text("\n".join(["file,speaker,size", *rows]))
+        (tmp_path / "exp.ini").write_text(
+            "[EXP]\nroot = ./res/\nname = exp\n[DATA]\ndatabases = ['x']\n"
+            "x = ./x.csv\nx.type = csv\nx.absolute_path = False\n"
+            f"x.split_strategy = train\n{target}\n[FEATS]\ntype = ['os']\n"
+            f"[MODEL]\ntype = xgb\n[EXPL]\n{expl}\n"
+        )
+        monkeypatch.setattr("sys.argv", ["nkululeko.explore"])
+        explore_mod.main()
+        return os.listdir("res/exp/images")
+
+    @pytest.mark.parametrize("target", ["target = none", ""])
+    def test_value_counts(self, target, tmp_path, monkeypatch):
+        expl = "value_counts = [['speaker'], ['speaker', 'size']]"
+        images = self._run(tmp_path, monkeypatch, target, expl)
+        assert "speaker_distribution_samples.png" in images
+        assert "speaker-size_samples.png" in images
+
+    @pytest.mark.parametrize(
+        "option",
+        ["feature_distributions = True", "shap = True", "scatter = ['pca']"],
+    )
+    def test_options_that_need_a_target(self, option, tmp_path, monkeypatch, capsys):
+        with pytest.raises(SystemExit):
+            self._run(tmp_path, monkeypatch, "target = none", option)
+        output = capsys.readouterr().out
+        assert "need a target" in output
+        assert option.split(" =")[0] in output

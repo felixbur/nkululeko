@@ -59,8 +59,8 @@ scale = standard
 | `method` | `pyannote` (speaker diarization) or `silero` (VAD only) |
 | `segment_target` | Suffix for output files (e.g., `_segmented`) |
 | `sample_selection` | Which samples to process: `all`, `train`, or `test` |
-| `min_length` | Minimum segment length in seconds (optional) |
-| `max_length` | Maximum segment length in seconds (optional) |
+| `min_length` | Minimum length in seconds of the rest after a cut; a shorter rest is added to the part before (optional) |
+| `max_length` | Segments longer than this (in seconds) are cut (optional) |
 
 ### Output
 
