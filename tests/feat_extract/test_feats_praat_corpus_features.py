@@ -127,3 +127,19 @@ def test_bundle(tmp_path, monkeypatch, columns):
     assert infer._extract_features([file], bundle, util) == "features"
     kept = context.config["FEATS"].get("praat.corpus_features", "False")
     assert kept == str("pF" in (columns or []))
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_unused_feature_does_not_drop_a_file(tmp_path, monkeypatch, stored):
+    """pF is always missing for a single file, but the model doesn't use it."""
+    raw = _features(1).assign(JitterPCA=0.0, ShimmerPCA=0.0, pF=np.nan)
+    monkeypatch.setattr(feats_praat_core, "compute_features", lambda index: raw.copy())
+    context = _context(tmp_path, nan_strategy="drop")
+    data = pd.DataFrame(index=pd.Index(["0.wav"], name="file"))
+    with use_context(context):
+        for _ in range(2 if stored else 1):
+            extractor = PraatSet("db", data, "praat")
+            extractor.util = Util("test", context=context)
+            extractor.extract()
+    assert len(extractor.df) == 1
+    assert "pF" not in extractor.df

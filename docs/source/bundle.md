@@ -210,7 +210,7 @@ The format is shared with [Sherox](https://github.com/bagustris/sherox), a tool 
 | `[DATA] target` | one target | several targets |
 | `[FEATS] scale` | `standard`, `robust`, `minmax`, `maxabs`, none | `speaker`, `bins`, `normalizer`, `powertransformer`, `quantiletransformer` |
 | `[MODEL] nan_strategy` | `zero`, `drop` | `mean`, `median` (the fill values are not stored) |
-| `[FEATS] nan_strategy`, for `praat`, `voicesauce` and `import` | `zero`, `drop` | `mean`, `median` |
+| `[FEATS] nan_strategy`, for `praat`, `voicesauce`, `import`, `sptk`, `lfcc` and `cqcc` | `zero`, `drop` | `mean`, `median` |
 
 Before writing the bundle, the exporter predicts up to 256 training samples with both the trained model and the graph. If the results differ by more than 0.0001, or a predicted class differs, it stops and writes nothing. This is currently the case for `knn` with `KNN_weights = distance`, which the converter does not reproduce.
 

@@ -68,8 +68,6 @@ class PraatSet(Featureset):
             self.util.debug("extracting Praat features, this might take a while...")
             self.df = feats_praat_core.compute_features(self.data_df.index)
             self.df = self.df.set_index(self.data_df.index)
-            self.df = self.util.handle_nan(self.df, context="praat features")
-
             self.util.write_store(self.df, storage, store_format)
             try:
                 self.context.config["DATA"]["needs_feature_extraction"] = "false"
@@ -81,6 +79,8 @@ class PraatSet(Featureset):
         # The stored file has all features, so changing the option needs no
         # new extraction
         self.df = self.df.drop(columns=self.unused_features, errors="ignore")
+        # Only now: a value missing in an unused feature must not drop a file
+        self.df = self.util.handle_nan(self.df, context="praat features")
         if self.print_feats:
             self.util.debug(f"praat feature names: {self.df.columns}")
         self.df = self.df.astype(float)

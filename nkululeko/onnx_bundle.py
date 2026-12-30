@@ -57,7 +57,7 @@ FEATURE_OPTIONS = (
     "with_os",
 )
 # feature types that fill missing values as set by [FEATS] nan_strategy
-NAN_STRATEGY_TYPES = ("praat", "voicesauce", "import")
+NAN_STRATEGY_TYPES = ("praat", "voicesauce", "import", "sptk", "lfcc", "cqcc")
 # feature types (or their first part) and the package that computes them
 EXTRACTOR_PACKAGES = {
     "os": "opensmile",

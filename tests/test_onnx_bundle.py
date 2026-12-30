@@ -441,7 +441,9 @@ class TestExportRefused:
         trained = Trained(tmp_path / "root", "svm", model={"nan_strategy": "mean"})
         assert "[MODEL] nan_strategy" in self._error(trained, tmp_path / "bundle")
 
-    @pytest.mark.parametrize("feats_type", ["praat", "voicesauce", "import"])
+    @pytest.mark.parametrize(
+        "feats_type", ["praat", "voicesauce", "import", "sptk", "lfcc", "cqcc"]
+    )
     def test_feature_nan_strategy_without_fill_values(self, tmp_path, feats_type):
         trained = Trained(tmp_path / "root", "svm")
         trained.context.config["FEATS"]["nan_strategy"] = "median"
