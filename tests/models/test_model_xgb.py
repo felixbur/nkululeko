@@ -140,6 +140,16 @@ class TestTuning(WithModel):
         assert (clf.max_depth, clf.n_estimators) == (3, 7)
         assert not hasattr(clf, "best_params_")
 
+    @pytest.mark.parametrize(
+        "model_class", [XGB_model, XGR_model, KNN_model, KNN_reg_model]
+    )
+    def test_switched_off(self, tmp_path, model_class):
+        options = {"tuning_params": "False"}
+        model, context = self._model(tmp_path, options, model_class=model_class)
+        with use_context(context):
+            model.train()
+        assert not hasattr(model.clf, "best_params_")
+
     @pytest.mark.parametrize("model_class", [XGB_model, Tree_model])
     @pytest.mark.parametrize("option", ["logo", "k_fold_cross"])
     def test_warning_with_cross_validation(
@@ -253,9 +263,7 @@ class TestCrossValidation(WithModel):
             assert ("sample_weight" in fit_params) == class_weight
 
     def test_without_early_stopping(self, tmp_path, monkeypatch, option, class_weight):
-        options = {option: "3"}
-        if class_weight:
-            options["class_weight"] = "True"
+        options = {option: "3", "class_weight": str(class_weight)}
         _, fits = self._run(tmp_path, monkeypatch, options, Tree_model)
         for feats, labels, fit_params in fits:
             assert len(feats) == len(labels) == 80

@@ -368,7 +368,7 @@ class Model(ContextAware):
 
     def _fit_fold(self, feats, labels, **fit_params):
         """Train the model on the training data of one cross-validation fold."""
-        if self.util.config_val("MODEL", "class_weight", False):
+        if self.util.config_val_bool("MODEL", "class_weight", False):
             fit_params["sample_weight"] = (
                 sklearn.utils.class_weight.compute_sample_weight(
                     class_weight="balanced", y=labels
@@ -508,7 +508,8 @@ class Model(ContextAware):
     def _tuning_params(self):
         """Return the names listed in [MODEL] tuning_params."""
         tuning_params = self.util.config_val("MODEL", "tuning_params", False)
-        return ast.literal_eval(tuning_params) if tuning_params else []
+        # the text "False" switches it off
+        return (ast.literal_eval(tuning_params) or []) if tuning_params else []
 
     def _warn_no_tuning(self, option):
         """Warn that a kind of evaluation does not search for parameters."""
