@@ -584,7 +584,8 @@ class TestPredictFromBundle:
             "feature_schema": {"columns": list("abcd")},
             "manifest": {"task": "classification"},
         }
-        results = _predict_from_bundle(feats, bundle, MagicMock())
+        util = Util("infer", has_config=False)
+        results = _predict_from_bundle(feats, bundle, util)
 
         names = labels if encoder else [str(i) for i in range(n_classes)]
         assert list(results.columns) == [*names, "predicted"]

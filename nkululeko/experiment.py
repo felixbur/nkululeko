@@ -887,7 +887,6 @@ class Experiment:
 
     def _keep_praat_corpus_features(self):
         """Extract the praat features the loaded model was trained with."""
-        # not self.util: it was loaded as well and has the config of the training
         feats_type = self.context.config.get("FEATS", "type", fallback="")
         if self.feats_train is not None and "praat" in feats_type:
             from nkululeko.feat_extract.feats_praat import keep_corpus_features

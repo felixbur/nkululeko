@@ -108,6 +108,7 @@ def test_loaded_experiment(tmp_path, columns):
     file.write_bytes(pickle.dumps(trained))
     expr = Experiment.__new__(Experiment)
     expr.context = _context(tmp_path)
+    expr.util = Util("experiment", context=expr.context)
     expr.load(str(file))
     kept = expr.context.config["FEATS"].get("praat.corpus_features", "False")
     assert kept == str("pF" in columns)
