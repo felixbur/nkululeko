@@ -52,6 +52,9 @@ dependencies = [
     "googletrans==4.0.2",
     "imageio>=2.0.0",
     "matplotlib>=3.0.0",
+    # For umap-learn. Without this limit, a numpy version that numba doesn't
+    # support yet leads to a very old numba, which can't be built (#544).
+    "numba>=0.59.0",
     "numpy>=1.20.0",
     "numpy_audio_limiter",
     "opensmile>=2.0.0",
