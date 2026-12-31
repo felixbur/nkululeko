@@ -9,7 +9,6 @@ pip install diffsptk
 import ast
 import os
 
-import numpy as np
 import pandas as pd
 import torch
 
@@ -75,6 +74,7 @@ class SptkSet(Featureset):
                 features_requested=self.features_requested,
                 device=self.device,
             )
+            self.df = self._fill_nan(self.df)
 
             # Print feature names if requested
             print_feats = (
@@ -116,16 +116,6 @@ class SptkSet(Featureset):
         )
 
         # Convert to DataFrame and then to numpy
-        df = pd.DataFrame([emb])
-        for col in df.columns:
-            if df[col].isnull().values.any():
-                mean_val = df[col].mean()
-                if not np.isnan(mean_val):
-                    df[col] = df[col].fillna(mean_val)
-                else:
-                    df[col] = df[col].fillna(0)
-
-        df = df.astype(float)
-        feats = df.to_numpy()
-
-        return feats
+        df = self._fill_nan(pd.DataFrame([emb]), allow_drop=False)
+        self.sample_columns = list(df.columns)
+        return df.to_numpy()

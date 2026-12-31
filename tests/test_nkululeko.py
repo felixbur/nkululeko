@@ -10,6 +10,7 @@ import pandas as pd
 from sklearn.preprocessing import LabelEncoder
 
 from nkululeko.experiment_context import ExperimentContext
+from nkululeko.utils.errors import NkululukoError
 
 
 class DummyReport:
@@ -125,7 +126,8 @@ class TestNkululekoDoit:
 class TestNkululekoFastPath:
     """Fast path: DATA.tests + existing saved experiment → skip training."""
 
-    def test_doit_skips_training_and_returns_test_result(self, tmp_path):
+    @pytest.mark.parametrize("test_label", ["sad", "fear"])
+    def test_doit_skips_training_and_returns_test_result(self, tmp_path, test_label):
         import nkululeko.glob_conf as nk_glob_conf
 
         original_config = nk_glob_conf.config
@@ -201,8 +203,8 @@ class TestNkululekoFastPath:
                     self.labels = ["happy", "sad"]
                     self.df_test = pd.DataFrame(
                         {
-                            "emotion": ["happy", "sad"],
-                            "class_label": ["happy", "sad"],
+                            "emotion": ["happy", test_label],
+                            "class_label": ["happy", test_label],
                         }
                     )
                     self.feats_test = pd.DataFrame({"f1": [0.1, 0.2]})
@@ -251,6 +253,13 @@ class TestNkululekoFastPath:
             ):
                 from nkululeko.nkululeko import doit
 
+                if test_label not in le.classes_:
+                    # the message has to name the unknown and the known labels
+                    with pytest.raises(NkululukoError) as error:
+                        doit(str(config_file))
+                    assert "not seen in training: ['fear']" in str(error.value)
+                    assert "Training labels are: ['happy', 'sad']" in str(error.value)
+                    return
                 result, epoch = doit(str(config_file))
 
             assert result == pytest.approx(0.77)

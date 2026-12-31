@@ -21,6 +21,7 @@ import pandas as pd
 from tqdm import tqdm
 
 import nkululeko.augmenting.randomsplicing as rsp
+from nkululeko.utils.files import mirror_relpath
 from nkululeko.utils.util import Util
 
 
@@ -52,21 +53,18 @@ class Randomsplicer:
             f"random splicing {sample_selection} samples to {filepath}, "
             + f"p_reverse = {p_reverse}, top_db = {top_db}",
         )
-        newpath = ""
         index_map = {}
         for i, f in enumerate(tqdm(files)):
             signal, sr = af.read(f)
-            filename = os.path.basename(f)
-            parent = os.path.dirname(f).split("/")[-1]
             sig_new = rsp.random_splicing(
                 signal,
                 sr,
                 p_reverse=p_reverse,
                 top_db=top_db,
             )
-            newpath = f"{filepath}/{parent}/"
-            audeer.mkdir(newpath)
-            new_full_name = newpath + filename
+            # the full path, so that files with the same name do not collide
+            new_full_name = os.path.join(filepath, mirror_relpath(f))
+            audeer.mkdir(os.path.dirname(new_full_name))
             af.write(new_full_name, signal=sig_new, sampling_rate=sr)
             index_map[f] = new_full_name
 

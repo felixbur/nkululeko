@@ -17,8 +17,9 @@ Input (mutually exclusive):
 For --folder/--list/--config (with --type model or --type feats), rows are
 written to --outfile incrementally, right after each is predicted -- not
 just once at the end. If a run is interrupted (crash, kill, Ctrl-C),
-re-running the same command resumes from --outfile: rows already present in
-it are skipped and only the remaining rows are (re)computed. Pass --restart
+re-running the same command resumes from --outfile: rows that already have a
+prediction are skipped and only the remaining rows are (re)computed, also those
+of files that failed before. Pass --restart
 to ignore an existing --outfile and recompute everything. (Autopredict
 targets and --file/--mic are unaffected -- they don't support resume.)
 
@@ -152,8 +153,8 @@ def _build_parser():
         help=(
             f"Output CSV path for --list/--folder/--config (default: "
             f"{DEFAULT_OUTFILE}). Written incrementally, row by row; if it "
-            "already has rows from an earlier, interrupted run they are "
-            "skipped and only the remaining rows are (re)computed. Use "
+            "already has predictions from an earlier, interrupted run they "
+            "are skipped and only the remaining rows are (re)computed. Use "
             "--restart to ignore it and start over."
         ),
     )
@@ -776,6 +777,10 @@ def _load_resumable_rows(out_path, seg_df, restart, util):
         # data (e.g. a lone "predicted" column) rather than a DataFrame.
         existing = existing.to_frame()
 
+    # Files that failed before have a row without a prediction, try them again
+    pred_cols = [c for c in existing.columns if c not in seg_df.columns]
+    existing = existing[existing[pred_cols].notna().any(axis=1)]
+
     done_idx = existing.index.intersection(seg_df.index)
     if len(done_idx) == 0:
         return None, seg_df
@@ -786,6 +791,21 @@ def _load_resumable_rows(out_path, seg_df, restart, util):
     )
     remaining = seg_df.drop(index=done_idx)
     return existing.loc[done_idx], remaining
+
+
+def _warn_if_model_is_newer(util, out_path):
+    """Warn if out_path may have predictions of an older model."""
+    exp_path = util.get_save_name()
+    if (
+        os.path.isfile(exp_path)
+        and os.path.isfile(out_path)
+        and os.path.getmtime(exp_path) > os.path.getmtime(out_path)
+    ):
+        util.warn(
+            f"The experiment was saved after {out_path} was written, so the"
+            " rows in this file may be from an older model. Use --restart to"
+            " predict all files again."
+        )
 
 
 def _append_row_to_csv(out_path, idx, row, seg_df, header_needed):
@@ -961,6 +981,31 @@ def _get_fitted_scaler(expr):
     return scaler_feats.scaler
 
 
+def _select_trained_features(features, columns, trained_columns):
+    """Keep the features the model was trained on, in the same order.
+
+    They are fewer than the extracted ones if FEATS.features selects some.
+
+    Args:
+        features (numpy.ndarray): The extracted features of one sample.
+        columns (list): The names of these features, None if they have none.
+        trained_columns (list): The names of the features used in training.
+
+    Raises:
+        ValueError: If features used in training were not extracted.
+    """
+    if not columns or not trained_columns or columns == trained_columns:
+        return features
+    missing = [name for name in trained_columns if name not in columns]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} of the {len(trained_columns)} features used in "
+            f"training were not extracted, e.g. {missing[0]}"
+        )
+    positions = [columns.index(name) for name in trained_columns]
+    return np.asarray(features)[..., positions]
+
+
 def _scale_sample(features, scaler):
     """Scale the features of one sample, keeping their shape and dtype."""
     features = np.asarray(features)
@@ -1004,6 +1049,9 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
         extractor_name = _first_extractor(feats_type)
         feature_extractor = _get_feature_extractor(extractor_name, util)
 
+    feats_train = getattr(expr, "feats_train", None)
+    trained_columns = [] if feats_train is None else list(feats_train.columns)
+
     is_classification = util.exp_is_classification()
     scale_feats = util.config_val("FEATS", "scale", False)
     scaler = _get_fitted_scaler(expr) if scale_feats else None
@@ -1020,6 +1068,8 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
         if out_path
         else (None, seg_df)
     )
+    if done_df is not None:
+        _warn_if_model_is_newer(util, out_path)
 
     pred_rows = []
     index_keep = []
@@ -1048,6 +1098,8 @@ def _predict_with_model(seg_df, args, util, out_path=None, restart=False):
                 result_dict = model.predict_sample(signal)
             else:
                 features = feature_extractor.extract_sample(signal, sr)
+                columns = getattr(feature_extractor, "sample_columns", None)
+                features = _select_trained_features(features, columns, trained_columns)
                 if scaler is not None:
                     features = _scale_sample(features, scaler)
                 elif scale_feats:
@@ -1182,6 +1234,10 @@ def _get_feature_extractor(model_name, util):
         from nkululeko.feat_extract.feats_praat import PraatSet
 
         return PraatSet(model_name, None, model_name)
+    if "voicesauce" in model_lower:
+        from nkululeko.feat_extract.feats_voicesauce import VoicesauceSet
+
+        return VoicesauceSet(model_name, None, model_name)
     if "audmodel" in model_lower:
         from nkululeko.feat_extract.feats_audmodel import AudmodelSet
 

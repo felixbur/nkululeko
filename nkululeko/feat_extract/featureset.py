@@ -25,6 +25,8 @@ class Featureset(ContextAware):
     df = None  # pandas dataframe to store the features
     # (and indexed with the data from the sets)
     data_df = None  # dataframe to get audio paths
+    # names of the values extract_sample() returned, None if they have no names
+    sample_columns = None
 
     def __init__(self, name, data_df, feats_type, context=None):
         """Constructor.
@@ -105,6 +107,26 @@ class Featureset(ContextAware):
             )
             threshold = min(max(threshold, 0.0), 1.0)
         return threshold
+
+    def _fill_nan(self, df, allow_drop=True):
+        """Replace missing feature values, with a warning.
+
+        For feature types that fill them with the mean of the column, unless
+        [FEATS] nan_strategy is set.
+
+        Args:
+            df (pd.DataFrame): The extracted features.
+            allow_drop (bool): Whether the strategy ``drop`` may remove rows.
+
+        Returns:
+            pd.DataFrame: The features without missing values.
+        """
+        return self.util.handle_nan(
+            df.astype(float),
+            context=f"{self.feats_type} features",
+            strategy=self.util.config_val("FEATS", "nan_strategy", "mean"),
+            allow_drop=allow_drop,
+        )
 
     def _extract_embeddings_with_error_handling(self, extract_fn, frame_step=None):
         """Process each file with extract_fn, skip failures, return filtered DataFrame.
@@ -243,17 +265,24 @@ class Featureset(ContextAware):
 
         Keeps only the rows that are present in ``self.data_df`` and, if
         ``[FEATS] features`` lists feature names, only those columns (names
-        that do not exist are skipped with a warning). If the option is not
-        set, or none of the listed features exist, all columns are kept.
+        that do not exist are skipped with a warning). ``os.features`` and
+        ``praat.features`` do the same for one feature type and take precedence
+        over ``features``. If no option is set, or none of the listed features
+        exist, all columns are kept.
         Modifies ``self.df`` in place; returns nothing.
         """
         # use only the features that are indexed in the target dataframes
         self.df = self.util.filter_filepath(self.data_df, self.df)
         try:
             # use only some features
-            selected_features = ast.literal_eval(
-                self.context.config["FEATS"]["features"]
-            )
+            feats_config = self.context.config["FEATS"]
+            option = "features"
+            # not for all types: sptk.features lists the transforms to compute
+            if self.feats_type in ("os", "praat"):
+                own_option = f"{self.feats_type}.features"
+                if own_option in feats_config:
+                    option = own_option
+            selected_features = ast.literal_eval(feats_config[option])
             self.util.debug(f"selecting features: {selected_features}")
             sel_feats_df = pd.DataFrame()
             hit = False

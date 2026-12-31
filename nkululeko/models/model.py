@@ -1,5 +1,6 @@
 # model.py
 import ast
+import os
 import pickle
 import random
 
@@ -19,6 +20,13 @@ from nkululeko.utils.pickle_integrity import (
     verify_checksum,
 )
 from nkululeko.utils.util import Util
+
+
+def get_tuning_params(util):
+    """Return the names listed in [MODEL] tuning_params."""
+    tuning_params = util.config_val("MODEL", "tuning_params", False)
+    # the text "False" switches it off
+    return (ast.literal_eval(tuning_params) or []) if tuning_params else []
 
 
 def _finite_gradients(optimizer):
@@ -365,16 +373,26 @@ class Model(ContextAware):
         name = f"{self.util.get_exp_name(only_train=True)}_{self.run}_{self.epoch:03d}.model"
         self.store_path = dir + name
 
+    def _fit_fold(self, feats, labels, **fit_params):
+        """Train the model on the training data of one cross-validation fold."""
+        if self.util.config_val_bool("MODEL", "class_weight", False):
+            fit_params["sample_weight"] = (
+                sklearn.utils.class_weight.compute_sample_weight(
+                    class_weight="balanced", y=labels
+                )
+            )
+        self.clf.fit(feats, labels, **fit_params)
+
     def _x_fold_cross(self):
         # ignore train and test sets and do a x-fold-cross  evaluation
         self.util.debug(
             f"ignoring splits and doing {self.xfoldx} fold cross validation"
         )
+        self._warn_no_tuning("k_fold_cross")
         feats = pd.concat([self.feats_train, self.feats_test])
         annos = pd.concat([self.df_train, self.df_test])
         targets = annos[self.target]
         _skf = StratifiedKFold(n_splits=int(self.xfoldx))
-        class_weight = self.util.config_val("MODEL", "class_weight", False)
         truths, preds, results = [], [], []
         g_index = 0
         # leave-one-speaker loop
@@ -383,17 +401,11 @@ class Model(ContextAware):
             targets,
         ):
             train_x = feats.iloc[train_index].to_numpy()
-            train_y = targets[train_index]
+            train_y = targets.iloc[train_index]
             with parallel_backend("threading", n_jobs=self.n_jobs):
-                if class_weight:
-                    sample_weight = sklearn.utils.class_weight.compute_sample_weight(
-                        class_weight="balanced", y=train_y
-                    )
-                    self.clf.fit(train_x, train_y, sample_weight=sample_weight)
-                else:
-                    self.clf.fit(train_x, train_y)
+                self._fit_fold(train_x, train_y)
             truth_x = feats.iloc[test_index].to_numpy()
-            truth_y = targets[test_index]
+            truth_y = targets.iloc[test_index]
             predict_y = self.clf.predict(truth_x)
             report = Reporter(
                 truth_y.astype(float),
@@ -428,12 +440,12 @@ class Model(ContextAware):
 
     def _do_logo(self):
         # ignore train and test sets and do a "leave one speaker group out"  evaluation
+        self._warn_no_tuning("logo")
         logo = int(self.logo)
         feats = pd.concat([self.feats_train, self.feats_test])
         annos = pd.concat([self.df_train, self.df_test])
         targets = annos[self.target]
         _logo = LeaveOneGroupOut()
-        class_weight = self.util.config_val("MODEL", "class_weight", False)
         truths, preds, results = [], [], []
         # get unique list of speakers
         speakers = annos["speaker"].unique()
@@ -464,13 +476,7 @@ class Model(ContextAware):
             train_x = feats.iloc[train_index].to_numpy()
             train_y = targets.iloc[train_index]
             with parallel_backend("threading", n_jobs=self.n_jobs):
-                if class_weight:
-                    sample_weight = sklearn.utils.class_weight.compute_sample_weight(
-                        class_weight="balanced", y=train_y
-                    )
-                    self.clf.fit(train_x, train_y, sample_weight=sample_weight)
-                else:
-                    self.clf.fit(train_x, train_y)
+                self._fit_fold(train_x, train_y)
 
             truth_x = feats.iloc[test_index].to_numpy()
             truth_y = targets.iloc[test_index]
@@ -506,6 +512,41 @@ class Model(ContextAware):
         )
         report.print_logo(results)
 
+    def _tuning_params(self):
+        """Return the names listed in [MODEL] tuning_params."""
+        return get_tuning_params(self.util)
+
+    def _warn_no_tuning(self, option):
+        """Warn that a kind of evaluation does not search for parameters."""
+        if self._tuning_params():
+            self.util.warn(f"[MODEL] tuning_params has no effect with {option}")
+
+    def _tune(self, feats, labels, **fit_params):
+        """Search the best values for [MODEL] tuning_params by cross-validation.
+
+        ``self.clf`` becomes the fitted search, which predicts with the best
+        parameters, trained on all samples.
+
+        Args:
+            feats (np.ndarray): The training features.
+            labels (pd.Series): The training labels.
+            **fit_params: Further arguments for the ``fit`` method of the model.
+        """
+        try:
+            scoring = self.context.config["MODEL"]["scoring"]
+        except KeyError:
+            self.util.error("got tuning params but no scoring")
+        tuned_params = {
+            param: ast.literal_eval(self.context.config["MODEL"][param])
+            for param in self._tuning_params()
+        }
+        self.util.debug(f"tuning on {tuned_params}")
+        self.clf = GridSearchCV(
+            self.clf, tuned_params, refit=True, verbose=3, scoring=scoring
+        )
+        self.clf.fit(feats, labels, **fit_params)
+        self.util.debug(f"winner parameters: {self.clf.best_params_}")
+
     def train(self):
         """Train the model."""
         # # first check if the model already has been trained
@@ -532,39 +573,16 @@ class Model(ContextAware):
                 class_weight="balanced", y=self.df_train[self.target]
             )
 
-        tuning_params = self.util.config_val("MODEL", "tuning_params", False)
         with parallel_backend("threading", n_jobs=self.n_jobs):
-            if tuning_params:
-                # tune the model meta parameters
-                tuning_params = ast.literal_eval(tuning_params)
-                tuned_params = {}
-                try:
-                    scoring = self.context.config["MODEL"]["scoring"]
-                except KeyError:
-                    self.util.error("got tuning params but no scoring")
-                for param in tuning_params:
-                    values = ast.literal_eval(self.context.config["MODEL"][param])
-                    tuned_params[param] = values
-                self.util.debug(f"tuning on {tuned_params}")
-                self.clf = GridSearchCV(
-                    self.clf, tuned_params, refit=True, verbose=3, scoring=scoring
+            if self._tuning_params():
+                fit_params = {}
+                class_weight = self.util.config_val_bool(
+                    "MODEL", "class_weight", False
                 )
-                try:
-                    class_weight = eval(
-                        self.util.config_val("MODEL", "class_weight", "False")
-                    )
-                    if class_weight:
-                        self.util.debug("using class weight")
-                        self.clf.fit(
-                            feats,
-                            self.df_train[self.target],
-                            sample_weight=self.classes_weights,
-                        )
-                    else:
-                        self.clf.fit(feats, self.df_train[self.target])
-                except KeyError:
-                    self.clf.fit(feats, self.df_train[self.target])
-                self.util.debug(f"winner parameters: {self.clf.best_params_}")
+                if class_weight:
+                    self.util.debug("using class weight")
+                    fit_params["sample_weight"] = self.classes_weights
+                self._tune(feats, self.df_train[self.target], **fit_params)
             else:
                 class_weight = self.util.config_val("MODEL", "class_weight", False)
                 if class_weight:
@@ -744,26 +762,29 @@ class Model(ContextAware):
 
     # next function exports the model to onnx
     def export_onnx(self, onnx_path, input_shape=None):
-        """Export the trained sklearn model to ONNX format.
+        """Export the trained model to ONNX format.
+
+        This is the bare model: it expects features that are already scaled,
+        and returns class ids. For a self-contained export use
+        ``python -m nkululeko.bundle --format onnx``.
 
         Args:
             onnx_path (str): Path to save the ONNX model.
             input_shape (tuple, optional): Shape of the input features. If None, inferred from feats_train.
         """
-        from skl2onnx import convert_sklearn
-        from skl2onnx.common.data_types import FloatTensorType
-
-        if not hasattr(self, "clf"):
-            self.util.error("No trained model found to export.")
-            return
-
-        if input_shape is None:
-            n_features = self.feats_train.shape[1]
-            initial_type = [("input", FloatTensorType([None, n_features]))]
-        else:
-            initial_type = [("input", FloatTensorType(input_shape))]
-
-        onnx_model = convert_sklearn(self.clf, initial_types=initial_type)
-        with open(audeer.path(onnx_path), "wb") as f:
+        onnx_model = self._to_onnx(input_shape or [None, self.feats_train.shape[1]])
+        onnx_path = audeer.path(onnx_path)
+        audeer.mkdir(os.path.dirname(onnx_path))
+        with open(onnx_path, "wb") as f:
             f.write(onnx_model.SerializeToString())
         self.util.debug(f"Model exported to ONNX at {onnx_path}")
+
+    def _to_onnx(self, input_shape):
+        """Convert the bare model, overridden by models without a ``clf``."""
+        from nkululeko.onnx_export import sklearn_to_onnx
+
+        if self.is_ann():
+            self.util.error(f"ONNX export is not supported for model {self.name}.")
+        if not hasattr(self, "clf"):
+            self.util.error("No trained model found to export.")
+        return sklearn_to_onnx(self.clf, input_shape)

@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from nkululeko.feat_extract.feats_sptk import SptkSet
+from nkululeko.utils.util import Util
 
 """Tests for SPTK feature extraction."""
 
@@ -18,6 +19,7 @@ def mock_util():
     util.error = Mock()
     util.write_store = Mock()
     util.get_store = Mock()
+    util.handle_nan = lambda df, **kwargs: Util.handle_nan(util, df, **kwargs)
     return util
 
 
@@ -217,7 +219,7 @@ def test_extract_fills_nan_values(sptk_set, mock_util):
     # Create data with multiple samples to test NaN filling
     sptk_set.data_df = pd.DataFrame(index=["audio1.wav", "audio2.wav"])
     mock_df = pd.DataFrame(
-        {"stft_mean": [0.5, 0.6]}, index=["audio1.wav", "audio2.wav"]
+        {"stft_mean": [0.5, np.nan]}, index=["audio1.wav", "audio2.wav"]
     )
 
     with patch("nkululeko.feat_extract.feats_sptk.os.path.isfile", return_value=False):
@@ -228,8 +230,10 @@ def test_extract_fills_nan_values(sptk_set, mock_util):
         ):
             result = sptk_set.extract()
 
-            # Verify no NaN values in result
-            assert not result.isnull().values.any()
+            # Verify that the missing value is the mean of the column
+            assert result["stft_mean"].tolist() == [0.5, 0.5]
+            # ... and that filling them is not silent
+            assert "NaN" in mock_util.warn.call_args[0][0]
 
 
 def test_extract_error_on_cached_nan_values(sptk_set, mock_util):

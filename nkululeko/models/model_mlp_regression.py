@@ -53,7 +53,9 @@ class MLP_Reg_model(Model):
         # set up activation function
         activation, act_func = self._get_activation()
         self.util.debug(f"using activation function: {act_func}")
-        manual_seed = eval(self.util.config_val("MODEL", "random_seed", "False"))
+        manual_seed = ast.literal_eval(
+            self.util.config_val("MODEL", "random_seed", "False")
+        )
         if manual_seed:
             self.util.debug(f"seeding random to {manual_seed}")
             torch.manual_seed(int(manual_seed))
@@ -269,6 +271,11 @@ class MLP_Reg_model(Model):
 
     def store(self):
         torch.save(self.model.state_dict(), self.store_path)
+
+    def _to_onnx(self, input_shape):
+        from nkululeko.onnx_export import mlp_to_onnx
+
+        return mlp_to_onnx(self.model, input_shape[1], is_classifier=False)
 
     def load(self, run, epoch):
         self.set_id(run, epoch)

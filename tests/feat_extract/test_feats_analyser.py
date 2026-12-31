@@ -6,10 +6,14 @@ same way Experiment.plot_distribution() gates plot_distributions_speaker()
 on got_speaker.
 """
 
+import configparser
 from unittest.mock import MagicMock
 
+import numpy as np
 import pandas as pd
+import pytest
 
+from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.feat_extract.feats_analyser import FeatureAnalyser
 
 
@@ -68,3 +72,52 @@ class TestPlotFeaturesDistribution:
 
         assert instance.plots.plot_feature.call_count == 2
         assert instance.plots.plot_feature_speaker.call_count == 2
+
+
+@pytest.mark.parametrize("model", ["knn", "knn_reg"])
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        ({}, "uniform"),
+        ({"weights": "distance"}, "distance"),
+        ({"KNN_weights": "distance"}, "distance"),
+        ({"weights": "distance", "KNN_weights": "uniform"}, "distance"),
+        # a list of values to try, not a value
+        (
+            {"weights": "['uniform', 'distance']", "tuning_params": "['weights']"},
+            "uniform",
+        ),
+    ],
+)
+def test_knn_weights_like_the_trained_model(
+    tmp_path, monkeypatch, model, options, expected
+):
+    config = configparser.ConfigParser()
+    config.read_dict(
+        {
+            "EXP": {
+                "root": str(tmp_path),
+                "name": "exp",
+                "type": "regression" if model == "knn_reg" else "classification",
+            },
+            "DATA": {"databases": "['db']", "target": "emotion"},
+            "FEATS": {"type": "['os']"},
+            "EXPL": {"model": f"['{model}']"},
+            "MODEL": {"type": model, **options},
+        }
+    )
+    context = ExperimentContext(config=config, module="test")
+    context.report = MagicMock()
+    feats = pd.DataFrame(np.random.default_rng(0).normal(size=(20, 3)))
+    feats = feats.set_axis(["a", "b", "c"], axis=1)
+    labels = pd.DataFrame({"emotion": [0, 1] * 10, "class_label": ["a", "b"] * 10})
+    used = []
+
+    def get_importance(self, clf, permutation):
+        used.append(clf.weights)
+        return np.ones(3)
+
+    monkeypatch.setattr(FeatureAnalyser, "_get_importance", get_importance)
+    with use_context(context):
+        FeatureAnalyser("train", labels, feats, context=context).analyse()
+    assert used == [expected]

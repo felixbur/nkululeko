@@ -4,6 +4,7 @@ import configparser
 import logging
 import os
 import threading
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -13,7 +14,7 @@ import audeer
 import nkululeko.glob_conf as glob_conf
 import nkululeko.utils.util as util_mod
 from nkululeko.utils.errors import NkululukoError
-from nkululeko.utils.util import Util
+from nkululeko.utils.util import Util, parse_bool
 
 
 @pytest.fixture(autouse=True)
@@ -122,6 +123,51 @@ class TestConfigValBool:
         u = Util("test")
         # Should safely return False, not execute code
         assert u.config_val_bool("FEATS", "no_reuse", False) is False
+
+    @pytest.mark.parametrize(
+        "value, expected",
+        [("True # why", True), ("False # why", False), ("'True'", True)],
+    )
+    def test_ignores_comments_and_quotes(self, value, expected):
+        """A value with a comment worked with eval() and must keep working."""
+        glob_conf.config["FEATS"]["no_reuse"] = value
+        u = Util("test")
+        assert u.config_val_bool("FEATS", "no_reuse", not expected) is expected
+
+    def test_warns_if_not_a_boolean(self):
+        glob_conf.config["FEATS"]["no_reuse"] = "Ture"
+        u = Util("test")
+        with patch.object(u, "warn") as warn:
+            assert u.config_val_bool("FEATS", "no_reuse", True) is False
+        assert "no_reuse" in warn.call_args[0][0]
+        assert "Ture" in warn.call_args[0][0]
+
+
+class TestParseBool:
+    @pytest.mark.parametrize("value", ["Ture", "all", "2", "__import__('os')"])
+    def test_rejects_other_values(self, value):
+        with pytest.raises(ValueError, match="expected True or False"):
+            parse_bool(value)
+
+
+class TestWantsFeatureDistributions:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            ("True", True),
+            ("all", True),  # used by the examples and the documentation
+            ("top", True),
+            ("all # features", True),
+            ("False", False),
+            ("False # features", False),
+        ],
+    )
+    def test_values(self, value, expected):
+        glob_conf.config["EXPL"] = {"feature_distributions": value}
+        assert Util("test").wants_feature_distributions() is expected
+
+    def test_default_is_off(self):
+        assert Util("test").wants_feature_distributions() is False
 
 
 # ---------------------------------------------------------------------------

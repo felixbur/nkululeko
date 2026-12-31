@@ -475,18 +475,25 @@ def tag_source_db(df, name, keep_existing, util=None):
 
 
 def segment_silence(
-    df: pd.DataFrame, with_borders: bool = True, remove_speaker_id: bool = False
+    df: pd.DataFrame,
+    with_borders: bool = True,
+    remove_speaker_id: bool = False,
+    file_durations: dict = None,
 ) -> pd.DataFrame:
     """Take an already segmented (based on VAD) DataFrame and return the silence segments.
 
     Finds the gaps between speech segments within each file. Optionally includes
-    the initial silence before the first speech segment (from t=0).
+    the silence before the first and after the last speech segment.
 
     Args:
         df: A DataFrame with a segmented audformat index (file, start, end).
         with_borders: If True, include the region from t=0 to the first speech
-            segment start as an additional silence segment per file.
+            segment start as an additional silence segment per file, and the
+            region from the last speech segment end to the end of the file if
+            its duration is given.
         remove_speaker_id: If True, set the speaker column to "silence" for all silence segments.
+        file_durations: duration in seconds of each file, only used if
+            with_borders is True.
 
     Returns:
         A new DataFrame with one row per silence gap, All data columns are copied from the first segment entry per file.
@@ -502,24 +509,25 @@ def segment_silence(
         starts = file_df.index.get_level_values("start")
         ends = file_df.index.get_level_values("end")
         first_row = file_df.iloc[0].to_dict()
-        last_row = file_df.iloc[-1].to_dict()
 
         if with_borders and starts[0] > pd.Timedelta(0):
             silence_entries.append((file, pd.Timedelta(0), starts[0]))
             silence_data.append(first_row)
 
-        for i in range(len(starts) - 1):
-            gap_start = ends[i]
-            gap_end = starts[i + 1]
-            if gap_end > gap_start:
-                silence_entries.append((file, gap_start, gap_end))
+        speech_end = ends[0]
+        for start, end in zip(starts[1:], ends[1:]):
+            if start > speech_end:
+                silence_entries.append((file, speech_end, start))
                 silence_data.append(first_row)
+            # segments can overlap, so the last one doesn't always end last
+            speech_end = max(speech_end, end)
 
-        if with_borders and ends[-1] < file_df.index.get_level_values("end").max():
-            silence_entries.append(
-                (file, ends[-1], file_df.index.get_level_values("end").max())
-            )
-            silence_data.append(last_row)
+        if with_borders and file_durations and file in file_durations:
+            file_end = pd.Timedelta(seconds=file_durations[file])
+            # ignore rounding differences
+            if file_end - speech_end > pd.Timedelta(milliseconds=1):
+                silence_entries.append((file, speech_end, file_end))
+                silence_data.append(first_row)
 
     if not silence_entries:
         return df.iloc[0:0]

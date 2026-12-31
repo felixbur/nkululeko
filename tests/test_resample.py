@@ -8,6 +8,8 @@ user to always pass --file, --folder, or an explicit --config.
 import sys
 from unittest.mock import MagicMock, patch
 
+import audiofile
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -202,3 +204,54 @@ class TestResampleSampleSelectionDev:
                 df_test=_df(3),
                 df_dev=None,
             )
+
+
+class TestResampleWithoutTarget:
+    """Regression for https://github.com/felixbur/nkululeko/issues/72: a list
+    of files is enough, no target, split or [EXP] section is needed."""
+
+    @pytest.mark.parametrize(
+        "exp_section",
+        ["", "[EXP]\nroot = ./\nname = x\n", "[EXP]\nsample_selection = train\n"],
+    )
+    def test_resamples_all_files(self, exp_section, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        files = ["b.wav", "a.wav"]
+        for file in files:
+            audiofile.write(file, np.zeros(4410, "float32"), 44100)
+        pd.DataFrame({"file": files}).to_csv("x.csv", index=False)
+        if "sample_selection" in exp_section:
+            exp_section += "root = ./\nname = x\n"
+        (tmp_path / "exp.ini").write_text(
+            f"{exp_section}[DATA]\ndatabases = ['train']\ntrain = ./x.csv\n"
+            "train.type = csv\ntrain.absolute_path = False\n"
+            "train.split_strategy = train\n"
+        )
+        with patch.object(sys, "argv", ["resample"]):
+            main()
+        for file in files:
+            new_file = file.replace(".wav", "_16kHz.wav")
+            assert audiofile.sampling_rate(new_file) == 16000
+        assert len(pd.read_csv("resampled.csv")) == 2
+
+
+def test_target_file_has_the_labels(monkeypatch, tmp_path):
+    """RESAMPLE.target was ignored, and the labels were written as numbers."""
+    monkeypatch.chdir(tmp_path)
+    rows = ["file,emotion"]
+    for name, emotion in (("a", "happy"), ("b", "angry")):
+        audiofile.write(f"{name}.wav", np.zeros(4410, "float32"), 44100)
+        rows.append(f"{name}.wav,{emotion}")
+    (tmp_path / "x.csv").write_text("\n".join(rows))
+    (tmp_path / "exp.ini").write_text(
+        "[EXP]\nroot = ./res/\nname = x\n[DATA]\ndatabases = ['x']\nx = ./x.csv\n"
+        "x.type = csv\nx.absolute_path = False\nx.split_strategy = train\n"
+        "target = emotion\nlabels = ['angry', 'happy']\n"
+        "[RESAMPLE]\ntarget = my_list.csv\n"
+    )
+    with patch.object(sys, "argv", ["resample"]):
+        main()
+    df = pd.read_csv("my_list.csv")
+    assert list(df["emotion"]) == ["happy", "angry"]
+    assert "class_label" not in df.columns
+    assert not (tmp_path / "resampled.csv").exists()

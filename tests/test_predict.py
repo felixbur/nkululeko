@@ -20,6 +20,7 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import audformat
+import audiofile
 import numpy as np
 import pandas as pd
 import pytest
@@ -1117,6 +1118,44 @@ class TestLoadResumableRows:
         assert done is None
         assert len(remaining) == 1
 
+    def test_failed_rows_are_tried_again(self, tmp_path):
+        """A file without a prediction must not count as done (GH #538)."""
+        from nkululeko.predict import _build_segmented_df, _load_resumable_rows
+
+        wavs = [str(tmp_path / f"{name}.wav") for name in "abc"]
+        for wav in wavs:
+            _write_silent_wav(wav)
+        seg_df = _build_segmented_df(wavs)
+        seg_df["speaker"] = ["x", "y", None]
+        previous = seg_df.copy()
+        previous["anger"] = [0.9, np.nan, 0.2]
+        previous["predicted"] = ["anger", np.nan, "fear"]
+        out_path = tmp_path / "out.csv"
+        previous.to_csv(out_path)
+
+        done, remaining = _load_resumable_rows(
+            str(out_path), seg_df, False, MagicMock()
+        )
+
+        assert list(done["predicted"]) == ["anger", "fear"]
+        assert list(remaining.index.get_level_values("file")) == [wavs[1]]
+
+    def test_only_failed_rows(self, tmp_path):
+        from nkululeko.predict import _build_segmented_df, _load_resumable_rows
+
+        wav = tmp_path / "a.wav"
+        _write_silent_wav(wav)
+        seg_df = _build_segmented_df([str(wav)])
+        out_path = tmp_path / "out.csv"
+        seg_df.assign(predicted=np.nan).to_csv(out_path)
+
+        done, remaining = _load_resumable_rows(
+            str(out_path), seg_df, False, MagicMock()
+        )
+
+        assert done is None
+        assert len(remaining) == 1
+
     def test_restart_removal_failure_warns(self, tmp_path, monkeypatch):
         """If the stale file can't be removed, warn -- don't fail silently
         into the append-after-old-rows corruption this is meant to prevent."""
@@ -1579,6 +1618,29 @@ class TestPredictWithModel:
         wav2_row = on_disk.loc[on_disk.index.get_level_values("file") == str(wav2)]
         assert len(wav2_row) == 1
 
+    @pytest.mark.parametrize("newer", [True, False])
+    def test_resume_warns_if_the_model_is_newer(self, monkeypatch, tmp_path, newer):
+        """The rows in --outfile may be from an older model (GH #538)."""
+        from nkululeko import predict as predict_mod
+
+        wav = tmp_path / "one.wav"
+        _write_silent_wav(wav)
+        seg_df, util, _ = _setup_predict_with_model_env(monkeypatch, tmp_path, [wav])
+        out_path = tmp_path / "out.csv"
+        seg_df.assign(predicted="0").to_csv(out_path)
+        experiment = tmp_path / "whatever"
+        experiment.touch()
+        written = out_path.stat().st_mtime
+        experiment_time = written + (60 if newer else -60)
+        os.utime(experiment, (experiment_time, experiment_time))
+
+        predict_mod._predict_with_model(
+            seg_df, argparse.Namespace(), util, out_path=str(out_path)
+        )
+
+        warnings = [str(call) for call in util.warn.call_args_list]
+        assert any("--restart" in text for text in warnings) == newer
+
     def test_restart_flag_ignores_existing_outfile(self, monkeypatch, tmp_path):
         """--restart must recompute every row, not just the missing ones."""
         from nkululeko import predict as predict_mod
@@ -1700,6 +1762,88 @@ class TestPredictWithModel:
         for features in inputs:
             np.testing.assert_array_equal(features, [[2.0, 300.0]])
         util.warn.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "columns, trained, expected",
+        [
+            (["f1", "f2", "f3"], ["f1", "f2", "f3"], [1, 2, 3]),
+            # in the order of the training
+            (["f1", "f2", "f3"], ["f3", "f1"], [3, 1]),
+            # nothing to select by: unnamed features, or unknown training columns
+            (None, ["f3", "f1"], [1, 2, 3]),
+            (["f1", "f2", "f3"], [], [1, 2, 3]),
+        ],
+    )
+    @pytest.mark.parametrize("shape", [(3,), (1, 3)])
+    def test_select_trained_features(self, columns, trained, expected, shape):
+        from nkululeko.predict import _select_trained_features
+
+        features = np.array([1, 2, 3], dtype=np.float32).reshape(shape)
+        selected = _select_trained_features(features, columns, trained)
+
+        assert selected.dtype == np.float32
+        assert selected.ndim == len(shape)
+        assert selected.flatten().tolist() == expected
+
+    def test_select_fails_if_a_trained_feature_is_missing(self):
+        """Even if the number of features is right, the values would be wrong."""
+        from nkululeko.predict import _select_trained_features
+
+        with pytest.raises(ValueError, match="1 of the 2 features .* e.g. other"):
+            _select_trained_features(np.ones(2), ["f1", "f2"], ["f1", "other"])
+
+    def test_model_gets_only_the_selected_features(self, monkeypatch, tmp_path):
+        """With FEATS.features the model got all features and failed (#516)."""
+        import nkululeko.experiment as expmod
+        from nkululeko import predict as predict_mod
+
+        wav = tmp_path / "a.wav"
+        _write_silent_wav(wav)
+        seg_df, util, fake_model = _setup_predict_with_model_env(
+            monkeypatch, tmp_path, [wav]
+        )
+        expmod.Experiment().feats_train = pd.DataFrame(columns=["f3", "f1"])
+        extractor = predict_mod._get_feature_extractor()
+        extractor.extract_sample.return_value = np.array([[1.0, 2.0, 3.0]])
+        extractor.sample_columns = ["f1", "f2", "f3"]
+
+        predict_mod._predict_with_model(seg_df, argparse.Namespace(), util)
+
+        features = fake_model.predict_sample.call_args.args[0]
+        np.testing.assert_array_equal(features, [[3.0, 1.0]])
+
+    @pytest.mark.parametrize("feats_type", ["os", "praat", "voicesauce"])
+    def test_sample_columns_are_the_training_columns(
+        self, monkeypatch, tmp_path, feats_type
+    ):
+        """The features are selected by name, so extract_sample() has to use
+        the names and the order of extract()."""
+        import configparser
+
+        from nkululeko.experiment_context import ExperimentContext, use_context
+        from nkululeko.feature_extractor import FeatureExtractor
+
+        audio = os.path.abspath("data/test/audio/03a01Fa.wav")
+        monkeypatch.chdir(tmp_path)  # praat writes a file here
+        config = configparser.ConfigParser()
+        config["EXP"] = {"root": str(tmp_path), "name": "exp"}
+        config["DATA"] = {"databases": "['db']"}
+        config["FEATS"] = {"type": f"['{feats_type}']"}
+        config["MODEL"] = {"type": "svm"}
+        context = ExperimentContext(config=config)
+        index = audformat.utils.to_segmented_index(
+            audformat.filewise_index([audio]), allow_nat=False
+        )
+        with use_context(context):
+            extractor = FeatureExtractor(
+                pd.DataFrame(index=index), [feats_type], "db", "train", context=context
+            )
+            trained = extractor.extract()
+            signal, sr = audiofile.read(audio, always_2d=True)
+            sample = extractor.feat_extractor.extract_sample(signal, sr)
+
+        assert extractor.feat_extractor.sample_columns == list(trained.columns)
+        np.testing.assert_allclose(sample, trained.to_numpy(), rtol=1e-3)
 
     @pytest.mark.parametrize("scale", ["standard", "speaker"])
     def test_finetune_model_is_not_scaled(self, monkeypatch, tmp_path, scale):

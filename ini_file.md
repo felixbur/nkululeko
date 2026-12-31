@@ -80,7 +80,7 @@ General experiment settings: paths, naming, run count, and output options.
   * traindevtest = False
 * **sample_selection**: select the samples to process (e.g. for augmentation, re-sampling, etc.): either *train*, *test*, or *all*. `nkululeko.resample` additionally accepts *dev*, and includes the dev split in *all*, when `traindevtest = True` gave a separate dev set.
   * sample_selection = all
-* **export_onnx** = export the best trained model in [ONNX format](https://github.com/onnx/onnx).
+* **export_onnx** = export the best trained model in [ONNX format](https://github.com/onnx/onnx): *True* to store it in the model directory, or the path of the file to write. Works for scikit-learn and XGBoost models, *mlp* and *mlp_reg*, and needs `pip install nkululeko[onnx]` and `MODEL.save = True`. This is the bare model, which expects features that are already scaled; to get the scaling, feature names and labels as well, use an [ONNX bundle](docs/source/bundle.md#onnx-bundles).
   * export_onnx = False
 
 
@@ -277,6 +277,7 @@ Data augmentation options to artificially expand the training set.
   * result = augmented.csv
 * **augmentations**: select the augmentation methods for the audiomentation module. Default provided.
   * augmentations = Compose([AddGaussianNoise(min_amplitude=0.001, max_amplitude=0.05),Shift(p=0.5),BandPassFilter(min_center_freq=100.0, max_center_freq=6000),])
+  * only [audiomentations](https://github.com/iver56/audiomentations) transforms with plain values as arguments are allowed, no other Python code
 * **transformations**: select the augmentation methods for the auglib package. Defaults to ["room", "music", "noise", "babble", "crop", "cough"]. Each transform's external assets (a room-impulse-response set, music/speech clips, cough samples) are only downloaded the first time that specific transform is selected -- e.g. `transformations = ['noise', 'babble', 'room']` never touches the music assets.
   * transformations = ['music', 'room', 'cough']
   * possible values:
@@ -310,7 +311,7 @@ Audio segmentation settings for splitting recordings into smaller chunks (e.g., 
   * result = segmented.csv
 * **method**: select the model
   * method = [silero](https://github.com/snakers4/silero-vad)
-* **min_length**: the minimum length of rest samples (in seconds)
+* **min_length**: the minimum length of the rest after a segment was cut at *max_length* (in seconds). A shorter rest is added to the part before, which can then be longer than *max_length*. Short segments that were not cut are kept.
   * min_length = 2
 * **max_length**: the maximum length of segments; longer ones are cut here.  (in seconds)
   * max_length = 10 # if not set, original segmentation is used
@@ -322,7 +323,7 @@ Audio segmentation settings for splitting recordings into smaller chunks (e.g., 
   * audio_dir = segments
 * **sampling_rate**: resample exported audio segments to this rate in Hz; omit to preserve the original sample rate
   * sampling_rate = 16000
-* **include_silence_borders**: for the result file that represent the gaps between speech: include the borders?
+* **include_silence_borders**: for the result file that represent the gaps between speech: include the borders, i.e. the silence before the first and after the last speech segment of each file? Files without any speech are not listed.
   * include_silence_borders = False
 
 ### FEATS
@@ -347,9 +348,12 @@ Feature extraction settings. Multiple feature types can be combined by listing t
     * **os**: [open smile features](https://audeering.github.io/opensmile-python/)
       * **set** = eGeMAPSv02 *(features set)*
       * **level** = functionals *(or frame: low-level descriptors per frame, see* [level](#feats)*)*
-      * **os.features**: list of selected features (disregard others)
+      * **os.features**: list of selected opensmile features (disregard others), takes precedence over [features](#feats)
     * **praat**: Praat selected features thanks to [David R. Feinberg scripts](https://github.com/drfeinberg/PraatScripts)
-      * **praat.features**: list of selected features (disregard others)
+      * **praat.features**: list of selected Praat features (disregard others), takes precedence over [features](#feats)
+      * **praat.corpus_features** = False *(also use `JitterPCA`, `ShimmerPCA` and `pF`)*
+        * these features depend on the other files that are processed together, so they are not comparable between training and test data, and they are always 0 in `predict`
+        * they are also used if they are listed in `features` or `praat.features`, or if a loaded model was trained with them; with a model that was trained without them, the option is ignored
     * **voicesauce**: VoiceSauce-style voice-quality measures (H1, H2, H4, A1, A2, A3, and the spectral-tilt differences H1H2, H1A1, H1A2, H1A3, H2H4, plus CPP), computed via parselmouth/Praat rather than wrapping the (abandoned, incomplete) [opensauce-python](https://github.com/voicesauce/opensauce-python) tool -- see `nkululeko/feat_extract/feats_voicesauce_core.py` for details and caveats
     * **spectra**: Melspecs for convolutional networks
       * **fft_win_dur** = 25 *(msec analysis frame/window length)*
@@ -446,10 +450,14 @@ Feature extraction settings. Multiple feature types can be combined by listing t
   * each feature gets one column per statistic, named `<feature>_<statistic>`; the statistics go into the automatic run name
 * **no_reuse**: don't re-use any feature files, but start fresh
   * no_reuse = False
+* **nan_strategy**: how to replace missing feature values; there is always a warning that tells how many values are replaced
+  * nan_strategy = zero
+  * possible values: zero, mean, median, drop (removes the samples)
+  * default: zero; the feature types `sptk`, `lfcc` and `cqcc` use mean
 * **fail_threshold**: abort feature extraction if the failure rate exceeds this ratio (0.0–1.0)
   * fail_threshold = 0.5
-* **features**: disregard all other features and only use these the ones stated here.
-  * features = ['speechrate(nsyll / dur)', 'F0semitoneFrom27.5Hz_sma3nz_amean']
+* **features**: disregard all other features and only use the ones stated here. Applied to each feature type; a type with none of these features keeps all its features. To select features of one type only, use *os.features* or *praat.features*
+  * features = ['speechrate_nsyll_dur', 'F0semitoneFrom27.5Hz_sma3nz_amean']
 * **needs_feature_extraction**: force the features to be freshly extracted
   * needs_feature_extraction = False
 * **print_feats**: set this to False if you don't want os and praat feature names to be printed out
@@ -564,17 +572,30 @@ Model and training specifications. In general, default values should work for cl
   * possible values: linear, poly, rbf, sigmoid
 * **K_val**: number of neighbors for KNN
   * K_val = 5
-* **weights**: weight function for KNN
+* **weights**: weight function for KNN, also as *KNN_weights* (the older name, ignored if *weights* is set)
   * weights = uniform  
   * possible values: uniform, distance
-* **n_estimators**: number of trees for tree-based models (XGBoost, Random Forest)
+* **n_estimators**: number of trees for XGBoost (xgb and xgr)
   * n_estimators = 100
-* **max_depth**: maximum depth of trees
+* **max_depth**: maximum depth of trees for XGBoost
   * max_depth = 6
 * **subsample**: subsample ratio for XGBoost
   * subsample = 1.0
 * **colsample_bytree**: subsample ratio of columns for XGBoost
   * colsample_bytree = 1.0
+* **tuning_params**: names of parameters to optimize with a grid search on the training data (5-fold cross-validation, the folds can share speakers). For models based on scikit-learn or XGBoost, e.g. svm, svr, knn, tree, xgb and xgr. Use the names of the library, e.g. *C* instead of *C_val*, and list the values to try for each one. Not used with *logo* or *k_fold_cross*. For more ways to optimize, see [OPTIM](#optim).
+  * tuning_params = ['max_depth', 'subsample']
+  * max_depth = [3, 6, 9]
+  * subsample = [0.5, 1.0]
+  * scoring = recall_macro
+* **scoring**: measure for *tuning_params*, a [scikit-learn scorer name](https://scikit-learn.org/stable/modules/model_evaluation.html#string-name-scorers), e.g. *recall_macro* (which is UAR) or *r2* for regression. Needed if *tuning_params* is set.
+* **early_stopping_rounds**: for `type = xgb`, stop adding trees if the validation result has not improved for this number of rounds (default: False, no early stopping). The validation data is the dev set with *traindevtest*, else a part of the training data
+  * early_stopping_rounds = 10
+* **eval_metric**: [XGBoost metric](https://xgboost.readthedocs.io/en/stable/parameter.html#learning-task-parameters) for early stopping
+  * eval_metric = mlogloss
+  * default: logloss for two classes, mlogloss for more
+* **validation_split**: part of the training data used as validation data for early stopping, if there is no dev set
+  * validation_split = 0.2
 * **random_seed**: random seed for reproducible results
   * random_seed = 42
   * a fixed seed makes every run produce an identical result, so `[EXP] runs` is automatically forced to 1 (with a warning) whenever this is set
@@ -678,7 +699,7 @@ Settings specific to `[MODEL] type = finetune` - finetuning a pretrained transfo
   * layer_pooling = weighted
   * possible values:
     * **last**: only the final encoder layer's hidden states (default)
-    * **weighted**: a learnable, softmax-normalized scalar per layer combines every layer's hidden states - the SUPERB-benchmark "weighted sum of hidden states" technique, useful when relevant signal isn't concentrated in the last layer
+    * **weighted**: a learnable, softmax-normalized scalar per layer combines every layer's hidden states - the SUPERB-benchmark "weighted sum of hidden states" technique, useful when relevant signal isn't concentrated in the last layer. Turns off LayerDrop (randomly skipping layers in training)
 * **warmup_ratio**: fraction of total training steps spent linearly ramping the learning rate up from 0 before the (also linear) decay begins
   * warmup_ratio = 0.1
   * default: 0 (no warmup at all - the full learning rate hits the head and pretrained backbone simultaneously from step 1)
@@ -747,8 +768,11 @@ Settings for the recurrent-network model types `[MODEL] type = lstm` (classifica
 
 Feature exploration and visualisation options, used by the `explore` module.
 
+If the data has no *target* yet (see the [DATA section](#data)), *value_counts* plots the distributions of the columns and their correlations with each other, and *scatter* needs *scatter.target*. *feature_distributions* and *shap* only work with a target.
+
 * **feature_distributions**: plot distributions for features and analyze importance
   * feature_distributions = False
+  * possible values: True, False; `all` and `top` mean the same as True
   * when speaker ids are available, a speaker-level distribution plot (feature averaged by mean) is also produced alongside the sample-level one, mirroring `value_counts`' existing speaker-level plot -- avoids significance tests being dominated by segment count rather than real effect size. One row per `(speaker, label)` for a classification target (a speaker with samples of more than one class contributes once per class); one row per speaker for a regression target (label and feature both averaged, since a continuous label varies per sample even within one speaker)
 * **ignore_gender**: ignore gender when plotting feature distribution
   * ignore_gender = False
@@ -801,9 +825,9 @@ Note: a generic *audmodel_pred* predictor also exists, reusing the same `FEATS.a
 
 Options for exporting the dataset (audio files and annotations) to a new location or format.
 
-* **target_root**: New root directory for the database, will be created
+* **target_root**: New root directory for the database, will be created. The former name of this option, *root*, still works.
   * target_root = ./exported_data/
-* **orig_root**: Path to folder that is parent to the original audio files
+* **orig_root**: Path to folder that is parent to the original audio files (default: the folder that contains all files)
   * orig_root = ../data/emodb/wav
 * **data_name**: Name for the CSV file
   * data_name = exported_database
@@ -856,7 +880,7 @@ Plot styling and output options for result figures.
 
 ### RESAMPLE
 
-Audio resampling settings for converting sample rates across a dataset.
+Audio resampling settings for converting sample rates across a dataset. A list of databases in the [DATA section](#data) is enough, no *target* is needed.
 
 * **replace**: whether samples should be replaced right where they are, or copies done and a new dataframe given
   * replace = False

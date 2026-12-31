@@ -85,6 +85,26 @@ class TestExperimentSetGlobals:
         assert experiment.context is context
         assert experiment.context.config is mock_config
 
+    def test_load_keeps_settings_of_the_current_config(self, mock_config, tmp_path):
+        """A database that is only in DATA.tests of the current configuration
+        was read with the settings of the saved one, which doesn't know it."""
+        from nkululeko.experiment import Experiment
+        from nkululeko.utils.pickle_integrity import save_checksum
+
+        saved_util = Experiment(mock_config).util
+        save_path = tmp_path / "experiment.pkl"
+        with open(save_path, "wb") as file:
+            pickle.dump({"util": saved_util, "labels": ["happy"]}, file)
+        save_checksum(str(save_path))
+        config = configparser.ConfigParser()
+        config.read_dict(mock_config)
+        config["DATA"]["new_db.type"] = "csv"
+        experiment = Experiment(config)
+
+        experiment.load(str(save_path))
+
+        assert experiment.util.config_val_data("new_db", "type", "audformat") == "csv"
+
 
 class TestExperimentImportCsv:
     """Test the _import_csv method."""
@@ -532,6 +552,43 @@ class TestExperimentSave:
             "Can't pickle the feature extraction model" in w for w in exp.util.warnings
         )
 
+    def test_save_strips_models_of_all_datasets(self, mock_config, tmp_path):
+        """Each dataset keeps its own extractor, the datasplitter only the one
+        of the last dataset (#513)."""
+        import pickle as _pickle
+        from types import SimpleNamespace
+
+        from nkululeko.experiment import Experiment
+
+        glob_conf.init_config(mock_config)
+
+        extractors = [_FakeFeatureExtractor(_RuntimeUnpicklable()) for _ in range(3)]
+        for ext in extractors:
+            ext.feat_extractor.model_initialized = True
+
+        exp = Experiment.__new__(Experiment)
+        exp.runmgr = _FakeRunmgr()
+        exp.util = _CollectingUtil()
+        exp.datasets = {
+            f"db{i}": SimpleNamespace(feature_extractor=ext)
+            for i, ext in enumerate(extractors)
+        }
+        exp.datasplitter = SimpleNamespace(
+            datasets=exp.datasets, feature_extractor=extractors[-1]
+        )
+
+        out = tmp_path / "exp.pkl"
+        exp.save(str(out))
+
+        assert not any("NOT saving" in w for w in exp.util.warnings)
+        with open(out, "rb") as fh:
+            saved = _pickle.load(fh)
+        for dataset in saved["datasets"].values():
+            inner = dataset.feature_extractor.feat_extractor
+            assert inner.model is None
+            # a loaded extractor has to load its model again
+            assert inner.model_initialized is False
+
     def test_save_handles_single_extractor(self, mock_config, tmp_path):
         """If only one extractor is reachable (no datasplitter), save still works."""
         from nkululeko.experiment import Experiment
@@ -832,6 +889,7 @@ class TestFillTestsSourceDb:
         exp.context.config = {"DATA": {"tests": "['dbx']"}}
         exp.util = MagicMock()
         exp.util.config_val.return_value = "False"
+        exp.util.config_val_bool.return_value = False
         exp.util.get_path.return_value = str(tmp_path) + "/"
         exp.util.config_val_data.return_value = "audformat"
         exp.util.make_segmented_index.side_effect = lambda df: df
@@ -925,6 +983,7 @@ class TestFillTestsSourceDb:
         exp.context.config = {"DATA": {"tests": "['aug_traditional']"}}
         exp.util = MagicMock()
         exp.util.config_val.return_value = "False"
+        exp.util.config_val_bool.return_value = False
         exp.util.get_path.return_value = str(tmp_path) + "/"
 
         def config_val_data(name, key, default):

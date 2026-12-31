@@ -12,9 +12,14 @@ The bundle contains everything needed for inference:
     - label_encoder.pkl: the label encoder (for classification)
     - feature_schema.json: feature column names and dimensions
     - README.md: human-readable description
+    - *.pkl.sha256: checksums, which infer verifies before loading the .pkl files
+
+With --format onnx the bundle has a model.onnx with the scaler embedded
+instead of the pickle files, see nkululeko/onnx_bundle.py.
 
 Usage:
     python -m nkululeko.bundle --config exp.ini [--output /path/to/bundle]
+        [--format native|onnx]
 
 The bundle can then be used with:
     python -m nkululeko.infer my_bundle --file audio.wav
@@ -33,6 +38,7 @@ import audeer
 from nkululeko.constants import VERSION
 from nkululeko.experiment import Experiment
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.pickle_integrity import save_checksum, verify_checksum
 from nkululeko.utils.targets import get_multi_targets
 from nkululeko.utils.util import Util
 
@@ -52,6 +58,29 @@ def _get_scaler_obj(expr):
     return getattr(scaler_feats, "scaler", None)
 
 
+def _feature_settings(util, feats_type):
+    """Collect the [FEATS] options needed to extract the same features again.
+
+    These are set, level, pooling and nan_strategy, and the options of the used
+    feature types, e.g. wavlm.layer for wavlm-base.
+    """
+    prefixes = {ft.split("-")[0] for ft in feats_type}
+    if "audmodel" in prefixes:
+        # the audmodel extractor reads wav2vec2.layer
+        prefixes.add("wav2vec2")
+    settings = {}
+    if "os" in prefixes:
+        settings["set"] = util.config_val("FEATS", "set", "eGeMAPSv02")
+        settings["level"] = util.config_val("FEATS", "level", "functionals")
+    options = util.config["FEATS"] if "FEATS" in util.config else {}
+    for key, value in options.items():
+        prefix, dot, _ = key.partition(".")
+        general = key in ("set", "level", "pooling", "nan_strategy")
+        if general or (dot and prefix in prefixes):
+            settings[key] = value
+    return settings
+
+
 def _build_manifest(
     expr, util, labels, feats_type, scale_type, model_type, target_labels=None
 ):
@@ -63,16 +92,7 @@ def _build_manifest(
     target = util.config_val("DATA", "target", "emotion")
     is_classification = util.exp_is_classification()
 
-    features_info = {"type": feats_type}
-    # Add feature-specific config entries
-    for ft in feats_type:
-        if ft == "os":
-            os_set = util.config_val("FEATS", "os.set", "eGeMAPSv02")
-            features_info["os.set"] = os_set
-        if ft in ("bert", "hubert", "wav2vec2", "wavlm"):
-            model_name = util.config_val("FEATS", f"{ft}.model", "")
-            if model_name:
-                features_info[f"{ft}.model"] = model_name
+    features_info = {"type": feats_type, **_feature_settings(util, feats_type)}
     if scale_type:
         features_info["scale"] = scale_type
 
@@ -116,21 +136,14 @@ def _build_inference_ini(
     if language:
         config["EXP"]["language"] = language
 
-    # DATA section - only target and labels
+    # DATA section - only target and labels. For regression, labels are the
+    # target values of the training data and don't belong in a bundle
     config["DATA"] = {"target": str(targets) if targets else target}
-    if labels is not None:
+    if labels is not None and util.exp_is_classification():
         config["DATA"]["labels"] = str(list(labels))
 
     # FEATS section
-    config["FEATS"] = {"type": str(feats_type)}
-    for ft in feats_type:
-        if ft == "os":
-            os_set = util.config_val("FEATS", "os.set", "eGeMAPSv02")
-            config["FEATS"]["os.set"] = os_set
-        if ft in ("bert", "hubert", "wav2vec2", "wavlm"):
-            model_name = util.config_val("FEATS", f"{ft}.model", "")
-            if model_name:
-                config["FEATS"][f"{ft}.model"] = model_name
+    config["FEATS"] = {"type": str(feats_type), **_feature_settings(util, feats_type)}
     if scale_type:
         config["FEATS"]["scale"] = scale_type
 
@@ -180,6 +193,20 @@ def _build_readme(manifest, expr_name):
             lines.append(f"- **Scaler:** {features['scale']}")
         lines.append("")
 
+    if manifest.get("format") == "onnx":
+        lines.extend(
+            [
+                "- **Format:** ONNX, no pickle files",
+                "- **License and training data:** not stated, please add before "
+                "publishing",
+                "",
+                "`model.onnx` takes raw, unscaled features in the order of "
+                "`feature_schema.json`. `manifest.json` describes its input and "
+                "output, so any ONNX Runtime application can use it.",
+                "",
+            ]
+        )
+
     lines.extend(
         [
             "## Usage",
@@ -198,12 +225,14 @@ def _build_readme(manifest, expr_name):
     return "\n".join(lines)
 
 
-def export_bundle(config_file, output_dir=None):
+def export_bundle(config_file, output_dir=None, bundle_format="native"):
     """Export a trained experiment as a bundle directory.
 
     Args:
         config_file: Path to the experiment configuration file.
-        output_dir: Optional output path. Defaults to <root>/<name>/export.
+        output_dir: Optional output path. Defaults to <root>/<name>/export,
+            or <root>/<name>/export_onnx for ONNX bundles.
+        bundle_format: "native" (pickle files) or "onnx".
 
     Returns:
         Path to the created bundle directory.
@@ -258,9 +287,19 @@ def export_bundle(config_file, output_dir=None):
         output_dir = util.config_val(
             "EXPORT",
             "bundle_path",
-            os.path.join(expr.root, expr.name, "export"),
+            os.path.join(
+                expr.root,
+                expr.name,
+                "export_onnx" if bundle_format == "onnx" else "export",
+            ),
         )
     output_dir = safe_path(output_dir)
+    if bundle_format == "onnx":
+        from nkululeko.onnx_bundle import export_onnx_bundle
+
+        export_onnx_bundle(expr, util, output_dir, labels, feats_type, scale_type)
+        print(f"ONNX bundle exported to: {output_dir}")
+        return output_dir
     audeer.mkdir(output_dir)
     util.debug(f"exporting bundle to: {output_dir}")
 
@@ -274,6 +313,7 @@ def export_bundle(config_file, output_dir=None):
             f"Model file not found: {model_path}. "
             "Ensure [MODEL] save = True was set during training."
         )
+    verify_checksum(model_path)
     if targets:
         # one estimator per target; those of an mlp share one network
         model_data = pickle.dumps(expr.runmgr.get_best_model().get_estimators())
@@ -284,8 +324,9 @@ def export_bundle(config_file, output_dir=None):
     if model_data[:4] == b"PK\x03\x04":
         util.error(
             f"Model '{model_type}' at {model_path} is a torch-saved model, "
-            "which the bundle format does not support. Only plain pickle "
-            "models (e.g. svm, xgb, knn) can be exported as a bundle."
+            "which the native bundle format does not support. Only plain "
+            "pickle models (e.g. svm, xgb, knn) can be exported as a native "
+            "bundle. For mlp and mlp_reg use --format onnx."
         )
     try:
         pickle.loads(model_data)
@@ -306,6 +347,7 @@ def export_bundle(config_file, output_dir=None):
     dest_model = os.path.join(output_dir, "model.pkl")
     with open(dest_model, "wb") as f:
         f.write(model_data)
+    save_checksum(dest_model)
     util.debug(f"  model -> {dest_model}")
 
     # 2. Save scaler
@@ -315,6 +357,7 @@ def export_bundle(config_file, output_dir=None):
             dest_scaler = os.path.join(output_dir, "scaler.pkl")
             with open(dest_scaler, "wb") as f:
                 pickle.dump(scaler_obj, f)
+            save_checksum(dest_scaler)
             util.debug(f"  scaler -> {dest_scaler}")
         else:
             # No scaler object available, skip
@@ -328,6 +371,7 @@ def export_bundle(config_file, output_dir=None):
         dest_le = os.path.join(output_dir, "label_encoder.pkl")
         with open(dest_le, "wb") as f:
             pickle.dump(label_encoder, f)
+        save_checksum(dest_le)
         util.debug(f"  label_encoder -> {dest_le}")
 
     # 4. Feature schema
@@ -347,12 +391,19 @@ def export_bundle(config_file, output_dir=None):
         json.dump(manifest, f, indent=2)
     util.debug(f"  manifest -> {dest_manifest}")
 
+    for key, value in _feature_settings(util, feats_type).items():
+        if key.endswith(".model") and os.path.exists(os.path.expanduser(value)):
+            util.warn(
+                f"[FEATS] {key} = {value} is a local path. It is written to the "
+                "bundle, and infer only works where this path exists."
+            )
+
     # 6. Inference config
     inference_config = _build_inference_ini(
         util, feats_type, scale_type, model_type, labels, target, targets
     )
     dest_ini = os.path.join(output_dir, "inference.ini")
-    with open(dest_ini, "w") as f:
+    with open(dest_ini, "w", encoding="utf-8") as f:
         inference_config.write(f)
     util.debug(f"  inference.ini -> {dest_ini}")
 
@@ -360,7 +411,7 @@ def export_bundle(config_file, output_dir=None):
     expr_name = getattr(expr, "name", "nkululeko_model")
     readme = _build_readme(manifest, expr_name)
     dest_readme = os.path.join(output_dir, "README.md")
-    with open(dest_readme, "w") as f:
+    with open(dest_readme, "w", encoding="utf-8") as f:
         f.write(readme)
     util.debug(f"  README.md -> {dest_readme}")
 
@@ -383,10 +434,18 @@ def main():
     parser.add_argument(
         "--output",
         default=None,
-        help="Output directory for the bundle. Defaults to <root>/<name>/export.",
+        help="Output directory for the bundle. Defaults to <root>/<name>/export "
+        "(export_onnx for ONNX bundles).",
+    )
+    parser.add_argument(
+        "--format",
+        default="native",
+        choices=["native", "onnx"],
+        help="native: pickle files, for nkululeko only (default). onnx: "
+        "pickle-free, for any ONNX Runtime application.",
     )
     args = parser.parse_args()
-    export_bundle(args.config, args.output)
+    export_bundle(args.config, args.output, args.format)
 
 
 if __name__ == "__main__":

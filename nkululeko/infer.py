@@ -29,6 +29,7 @@ import pandas as pd
 from nkululeko.experiment_context import ExperimentContext, use_context
 from nkululeko.constants import AUDIO_EXTS, VERSION
 from nkululeko.utils.files import safe_path
+from nkululeko.utils.pickle_integrity import verify_checksum
 from nkululeko.utils.targets import normalize_targets
 from nkululeko.utils.util import Util
 
@@ -66,12 +67,15 @@ def _load_pickle(path, what):
 
     A bundle that lists an artifact in its manifest but is missing or has a
     corrupt file is treated as a bundle integrity error rather than allowing
-    inference to silently proceed (which can change predictions).
+    inference to silently proceed (which can change predictions). The same goes
+    for a file that doesn't match its checksum; bundles of older versions have
+    no checksums, which only gives a warning.
     """
     path = safe_path(path)
     if not os.path.isfile(path):
         _fail(f"bundle integrity error: {what} file not found: {path}")
     try:
+        verify_checksum(path)
         with open(path, "rb") as f:
             return pickle.load(f)
     except (
@@ -102,6 +106,14 @@ def _load_bundle(bundle_dir):
     with open(manifest_path, "r") as f:
         manifest = json.load(f)
 
+    if manifest.get("format") == "onnx":
+        from nkululeko.onnx_bundle import BundleError, load_onnx_bundle
+
+        try:
+            return load_onnx_bundle(bundle_dir, manifest)
+        except BundleError as e:
+            _fail(f"invalid ONNX bundle {bundle_dir}: {e}")
+
     # SECURITY: the artifacts below are loaded with pickle, which can execute
     # arbitrary code during unpickling. Only run inference on bundles obtained
     # from sources you trust.
@@ -120,7 +132,18 @@ def _load_bundle(bundle_dir):
     if not os.path.isfile(ini_path):
         _fail(f"bundle integrity error: inference config not found: {ini_path}")
     config = configparser.ConfigParser()
-    if not config.read(ini_path):
+    try:
+        found = config.read(ini_path, encoding="utf-8")
+    except UnicodeDecodeError:
+        # older versions used the default encoding of the system, on Windows cp1252
+        try:
+            found = config.read(ini_path, encoding="cp1252")
+        except UnicodeDecodeError:
+            _fail(
+                f"unknown encoding of the bundle inference config: {ini_path}, "
+                "please convert the file to UTF-8"
+            )
+    if not found:
         _fail(f"could not read bundle inference config: {ini_path}")
 
     # Load model
@@ -204,6 +227,13 @@ def _extract_features(files, bundle, util):
     """
     from nkululeko.feature_extractor import FeatureExtractor
 
+    omitted = bundle["manifest"].get("features", {}).get("omitted_settings")
+    if omitted:
+        _fail(
+            f"the bundle does not contain the feature settings {omitted}, "
+            "features can't be extracted like in training"
+        )
+
     # Build a segmented-index DataFrame for the files
     abs_files = [os.path.abspath(f) for f in files]
     idx = audformat.segmented_index(
@@ -216,6 +246,12 @@ def _extract_features(files, bundle, util):
 
     # Get feature types from config
     feats_type = util.config_val_list("FEATS", "type", ["os"])
+
+    if "praat" in feats_type:
+        from nkululeko.feat_extract.feats_praat import keep_corpus_features
+
+        schema = bundle["feature_schema"] or {}
+        keep_corpus_features(util.context, util, schema.get("columns", []))
 
     # Disable feature caching for inference
     util.context.config["FEATS"]["no_reuse"] = "True"
@@ -235,6 +271,14 @@ def _predict_from_bundle(feats, bundle, util):
     Returns:
         pd.DataFrame with prediction columns.
     """
+    if "onnx_session" in bundle:
+        from nkululeko.onnx_bundle import BundleError, predict_onnx
+
+        try:
+            return predict_onnx(feats, bundle)
+        except BundleError as e:
+            _fail(str(e))
+
     model_clf = bundle["model_clf"]
     scaler = bundle["scaler"]
     label_encoder = bundle["label_encoder"]
@@ -262,8 +306,8 @@ def _predict_from_bundle(feats, bundle, util):
         scaled = scaler.transform(feats.values)
         feats = pd.DataFrame(scaled, index=feats.index, columns=feats.columns)
 
-    # Replace NaNs
-    feats = feats.fillna(0)
+    # Replace NaNs, like the models do by default
+    feats = util.handle_nan(feats, context="inference features", strategy="zero")
 
     targets = manifest.get("targets")
     if not targets:
@@ -289,33 +333,23 @@ def _predict_target(feats, model_clf, label_encoder, is_classification):
 
     if is_classification and hasattr(model_clf, "predict_proba"):
         probas = model_clf.predict_proba(feats.values)
-        classes = model_clf.classes_
-        predictions = []
-
-        for i, cls in enumerate(classes):
+        for i, cls in enumerate(model_clf.classes_):
             if label_encoder is not None:
                 label = label_encoder.inverse_transform([int(cls)])[0]
             else:
                 label = str(cls)
             results[label] = probas[:, i]
 
-        # Get predicted class
-        pred_indices = probas.argmax(axis=1)
-        pred_classes = [classes[i] for i in pred_indices]
+    # Like the experiment, use predict() and not the most probable class: for an
+    # SVM they can differ, see Model.get_predictions()
+    predictions = model_clf.predict(feats.values)
+    if is_classification:
+        # decode the class ids to human-readable labels
         if label_encoder is not None:
-            pred_labels = label_encoder.inverse_transform(
-                [int(c) for c in pred_classes]
-            )
-        else:
-            pred_labels = [str(c) for c in pred_classes]
-        results["predicted"] = pred_labels
-    else:
-        predictions = model_clf.predict(feats.values)
-        # For classifiers without predict_proba, still decode numeric class IDs
-        # to human-readable labels when a label encoder is available.
-        if is_classification and label_encoder is not None:
             predictions = label_encoder.inverse_transform([int(p) for p in predictions])
-        results["predicted"] = predictions
+        else:
+            predictions = [str(p) for p in predictions]
+    results["predicted"] = predictions
 
     return results
 

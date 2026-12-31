@@ -126,6 +126,8 @@ class TestRealConstructors:
         )
 
     def test_trains_with_dann_and_sam_too(self, tmp_path, model_type):
+        # with some initial weights, the head hardly changes in one epoch
+        torch.manual_seed(0)
         model, df = _build(
             tmp_path, model_type, dann_columns="['source_db']", sam="True"
         )

@@ -7,6 +7,8 @@ from audformat import segmented_index
 # segment the data
 from inaSpeechSegmenter import Segmenter
 
+from nkululeko.segmenting.split import speech_in_sample
+
 
 class Ina_segmenter:
     def __init__(self):
@@ -24,10 +26,11 @@ class Ina_segmenter:
             start = entry[1]
             end = entry[2]
             if kind == "female" or kind == "male":
-                files.append(file[0])
-                starts.append(start)
-                ends.append(end)
-                number += 1
+                for part in speech_in_sample(start, end, file):
+                    files.append(file[0])
+                    starts.append(part[0])
+                    ends.append(part[1])
+                    number += 1
         print(f"found {number} segments")
         seg_index = segmented_index(files, starts, ends)
         return seg_index

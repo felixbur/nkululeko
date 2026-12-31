@@ -2,6 +2,7 @@
 
 import configparser
 import os
+import sys
 import tempfile
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
@@ -783,3 +784,48 @@ class TestFileModeRouting:
         with patch("sys.argv", ["segment"]):
             with pytest.raises(SystemExit):
                 main()
+
+
+class TestSilenceBorders:
+    """GH bagustris/nkululeko#87: the silence at the end of a file was left out."""
+
+    @pytest.mark.parametrize(
+        "option, silence",
+        [
+            ("include_silence_borders = True", [(0, 1), (3, 5)]),
+            ("include_silence_borders = False", []),
+            ("", []),
+        ],
+    )
+    def test_end_of_file(self, option, silence, tmp_path, monkeypatch):
+        import audformat
+        import audiofile
+
+        from nkululeko.segment import main
+
+        class FakeSegmenter:
+            def segment_dataframe(self, df):
+                files = df.index.get_level_values("file")
+                index = audformat.segmented_index(files, [1], [3])
+                return pd.DataFrame(df.to_dict("list"), index=index)
+
+        module = MagicMock(Silero_segmenter=FakeSegmenter)
+        monkeypatch.setitem(sys.modules, "nkululeko.segmenting.seg_silero", module)
+        monkeypatch.chdir(tmp_path)
+        audiofile.write("a.wav", np.zeros(5 * 16000, "float32"), 16000)
+        (tmp_path / "x.csv").write_text("file,emotion\na.wav,happy\n")
+        (tmp_path / "exp.ini").write_text(
+            "[EXP]\nroot = ./res/\nname = x\n[DATA]\ndatabases = ['x']\n"
+            "x = ./x.csv\nx.type = csv\nx.absolute_path = False\n"
+            "x.split_strategy = train\ntarget = none\n"
+            f"[SEGMENT]\nmethod = silero\nresult = seg\n{option}\n"
+        )
+        monkeypatch.setattr("sys.argv", ["segment", "--config", "exp.ini"])
+        main()
+        files = list((tmp_path / "res").rglob("seg_silence.csv"))
+        df = pd.read_csv(files[0])
+        found = [
+            (pd.Timedelta(s).total_seconds(), pd.Timedelta(e).total_seconds())
+            for s, e in zip(df["start"], df["end"])
+        ]
+        assert found == silence

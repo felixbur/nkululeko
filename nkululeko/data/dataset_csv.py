@@ -9,6 +9,7 @@ import audformat.utils
 
 from nkululeko.data.dataset import Dataset
 from nkululeko.reporting.report_item import ReportItem
+from nkululeko.utils.util import parse_bool
 
 
 class Dataset_CSV(Dataset):
@@ -64,7 +65,7 @@ class Dataset_CSV(Dataset):
         if rename_cols:
             col_dict = ast.literal_eval(rename_cols)
             df = df.rename(columns=col_dict)
-        absolute_path = eval(
+        absolute_path = parse_bool(
             self.util.config_val_data(self.name, "absolute_path", "True")
         )
         if not absolute_path:

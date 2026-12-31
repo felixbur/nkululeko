@@ -30,10 +30,11 @@ class SDRPredictor:
             self.df, ["squim"], feats_name, split_selection, context=self.util.context
         )
         result_df = self.feature_extractor.extract()
-        # replace missing values by 0
-        result_df = result_df.fillna(0)
-        result_df = result_df.replace(np.nan, 0)
-        result_df.replace([np.inf, -np.inf], 0, inplace=True)
+        # replace missing and infinite values by 0
+        result_df = result_df.replace([np.inf, -np.inf], np.nan)
+        result_df = self.util.handle_nan(
+            result_df, context="SDR estimation", strategy="zero"
+        )
         pred_vals = result_df.sdr * 100
         return_df["sdr_pred"] = pred_vals.astype("int") / 100
         return return_df

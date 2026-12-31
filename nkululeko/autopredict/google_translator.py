@@ -10,6 +10,8 @@ from googletrans import Translator
 
 import audeer
 
+from nkululeko.utils.files import sample_cache_name
+
 logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT = 10
@@ -78,9 +80,7 @@ class GoogleTranslator:
             file = idx[0]
             start = idx[1]
             end = idx[2]
-            start_ms = int(start.total_seconds() * 1000)
-            end_ms = int(end.total_seconds() * 1000)
-            cache_name = f"{audeer.basename_wo_ext(file)}_{start_ms}_{end_ms}"
+            cache_name = sample_cache_name(file, start, end, row["text"])
             cache_path = audeer.path(translator_cache, cache_name + ".json")
             if os.path.isfile(cache_path):
                 cached = self.util.read_json(cache_path)

@@ -30,6 +30,31 @@ from nkululeko.utils.targets import (
 from nkululeko.utils.util import Util
 
 
+def encode_labels(df, target, label_encoder, split_name, util):
+    """Replace the labels of a split by the numbers used in the training.
+
+    Args:
+        df (pd.DataFrame): The samples of the split, changed in place.
+        target (str): The name of the column with the labels.
+        label_encoder (LabelEncoder): The encoder fitted on the training labels.
+        split_name (str): The name of the split for the error message.
+        util (Util): Used to report labels that don't occur in the training.
+    """
+    try:
+        df[target] = label_encoder.transform(df[target])
+    except ValueError:
+        # Drop NaNs: missing labels aren't real classes and would break
+        # sorted() below when mixed with string class labels.
+        split_labels = set(df[target].dropna().unique())
+        train_labels = set(label_encoder.classes_.tolist())
+        unseen = sorted(split_labels - train_labels)
+        util.error(
+            f"{split_name} set contains labels not seen in training: {unseen}. "
+            f"Training labels are: {sorted(train_labels)}. "
+            "Consider using a combined split strategy or filtering unseen labels."
+        )
+
+
 class Datasplitter(ContextAware):
     def __init__(self, datasets, context=None):
         self.util = Util("datasplitter", context=context)
@@ -80,19 +105,7 @@ class Datasplitter(ContextAware):
 
         Emits a helpful error if df contains labels unseen during training.
         """
-        try:
-            df[self.target] = self.label_encoder.transform(df[self.target])
-        except ValueError:
-            # Drop NaNs: missing labels aren't real classes and would break
-            # sorted() below when mixed with string class labels.
-            split_labels = set(df[self.target].dropna().unique())
-            train_labels = set(self.label_encoder.classes_)
-            unseen = sorted(split_labels - train_labels)
-            self.util.error(
-                f"{split_name} set contains labels not seen in training: {unseen}. "
-                f"Training labels are: {sorted(train_labels)}. "
-                "Consider using a combined split strategy or filtering unseen labels."
-            )
+        encode_labels(df, self.target, self.label_encoder, split_name, self.util)
 
     def _encode_other_targets(self):
         """With several targets, add a column with the numeric labels of each

@@ -12,7 +12,7 @@ import pandas as pd
 from nkululeko.constants import COL_SPEAKER
 from nkululeko.data.dataset import Dataset
 from nkululeko.data.dataset_csv import Dataset_CSV
-from nkululeko.data.datasplitter import Datasplitter
+from nkululeko.data.datasplitter import Datasplitter, encode_labels
 from nkululeko.experiment_context import (
     ExperimentContext,
     bind_experiment_context,
@@ -63,9 +63,9 @@ class Experiment:
             self.context.targets = normalize_targets(self.context.config)
         except ValueError as e:
             self.util.error(e)
-        self.split3 = eval(self.util.config_val("EXP", "traindevtest", "False"))
+        self.split3 = self.util.config_val_bool("EXP", "traindevtest", False)
         self.context.split3 = self.split3
-        fresh_report = eval(self.util.config_val("REPORT", "fresh", "False"))
+        fresh_report = self.util.config_val_bool("REPORT", "fresh", False)
         if not fresh_report:
             try:
                 report_path = os.path.join(self.data_dir, "report.pkl")
@@ -116,7 +116,7 @@ class Experiment:
         with open(report_path, "wb") as handle:
             pickle.dump(self.report, handle)
         save_checksum(report_path)
-        if eval(self.util.config_val("REPORT", "show", "False")):
+        if self.util.config_val_bool("REPORT", "show", False):
             self.report.print()
         if self.util.config_val("REPORT", "latex", False):
             self.report.export_latex()
@@ -162,6 +162,7 @@ class Experiment:
         self.util.debug(f"target: {self.target}")
         # print keys/column
         dbs = ",".join(list(self.datasets.keys()))
+        self.datasplitter = Datasplitter(self.datasets, context=self.context)
         # Support both None and 'none' for backward compatibility
         if self.target is None or self.target == "none":
             self.util.debug(f"loaded databases {dbs}")
@@ -177,7 +178,6 @@ class Experiment:
         self.util.debug(f"Labels (from database): {auto_labels}")
         self.context.labels = self.labels
         self.util.debug(f"loaded databases {dbs}")
-        self.datasplitter = Datasplitter(self.datasets, context=self.context)
 
     def _import_csv(self, storage):
         return read_cached_df(storage, self.target)
@@ -195,7 +195,7 @@ class Experiment:
             self.util.error("DATA.tests is not supported with several targets yet")
         test_dbs = ast.literal_eval(self.context.config["DATA"]["tests"])
         self.df_test = pd.DataFrame()
-        start_fresh = eval(self.util.config_val("DATA", "no_reuse", "False"))
+        start_fresh = self.util.config_val_bool("DATA", "no_reuse", False)
         store = self.util.get_path("store")
         storage_test = f"{store}extra_testdf.csv"
         # Only use the cached (integer-encoded) CSV when encode=True
@@ -239,20 +239,9 @@ class Experiment:
                 # informative string class_label that must not be clobbered.
                 if "class_label" not in self.df_test.columns:
                     self.df_test["class_label"] = self.df_test[self.target]
-                try:
-                    self.df_test[self.target] = self.label_encoder.transform(
-                        self.df_test[self.target]
-                    )
-                except ValueError:
-                    test_labels = set(self.df_test[self.target].unique())
-                    train_labels = set(self.label_encoder.classes_)
-                    unseen = test_labels - train_labels
-                    self.util.error(
-                        f"Test set contains labels not seen in training: "
-                        f"{unseen}. Training labels are: {train_labels}. "
-                        f"Consider using a combined split strategy or "
-                        f"filtering unseen labels."
-                    )
+                encode_labels(
+                    self.df_test, self.target, self.label_encoder, "Test", self.util
+                )
                 self.df_test.to_csv(storage_test)
 
     def fill_train_and_tests(self):
@@ -560,9 +549,7 @@ class Experiment:
 
     def analyse_features(self, needs_feats):
         """Do a feature exploration."""
-        plot_feats = eval(
-            self.util.config_val("EXPL", "feature_distributions", "False")
-        )
+        plot_feats = self.util.wants_feature_distributions()
         sample_selection = self.util.config_val("EXP", "sample_selection", "all")
         # get the data labels
         if sample_selection == "all":
@@ -582,14 +569,14 @@ class Experiment:
         self.util.debug(f"sampling selection: {sample_selection}")
         if self.util.config_val("EXPL", "value_counts", False):
             self.plot_distribution(df_labels)
-        print_colvals = eval(self.util.config_val("EXPL", "print_colvals", "False"))
+        print_colvals = self.util.config_val_bool("EXPL", "print_colvals", False)
         if print_colvals:
             self.util.debug(f"columns in data: {df_labels.columns}")
             for col in df_labels.columns:
                 self.util.debug(f"{col}: {df_labels[col].unique()}")
 
         # check if data should be shown with the spotlight data visualizer
-        spotlight = eval(self.util.config_val("EXPL", "spotlight", "False"))
+        spotlight = self.util.config_val_bool("EXPL", "spotlight", False)
         if spotlight:
             self.util.debug("opening spotlight tab in web browser")
             from renumics import spotlight
@@ -618,7 +605,7 @@ class Experiment:
             sample_selection, df_labels, df_feats, context=self.context
         )
         # check if SHAP features should be analysed
-        shap = eval(self.util.config_val("EXPL", "shap", "False"))
+        shap = self.util.config_val_bool("EXPL", "shap", False)
         if shap:
             feat_analyser.analyse_shap(self.runmgr.get_best_model())
 
@@ -626,7 +613,9 @@ class Experiment:
             feat_analyser.analyse()
 
         # check if a scatterplot should be done
-        list_of_dimreds = eval(self.util.config_val("EXPL", "scatter", "False"))
+        list_of_dimreds = ast.literal_eval(
+            self.util.config_val("EXPL", "scatter", "False")
+        )
 
         # Priority: use [EXPL][scatter.target] if available, otherwise use [DATA][target] value
         if (
@@ -685,7 +674,7 @@ class Experiment:
                         )
 
         # check if t-SNE plot should be generated
-        tsne = eval(self.util.config_val("EXPL", "tsne", "False"))
+        tsne = self.util.config_val_bool("EXPL", "tsne", False)
         if tsne:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -695,7 +684,7 @@ class Experiment:
             plots.scatter_plot(df_feats, df_labels, target_column, "tsne")
 
         # check if UMAP plot should be generated
-        umap_plot = eval(self.util.config_val("EXPL", "umap", "False"))
+        umap_plot = self.util.config_val_bool("EXPL", "umap", False)
         if umap_plot:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -705,7 +694,7 @@ class Experiment:
             plots.scatter_plot(df_feats, df_labels, target_column, "umap")
 
         # check if PCA plot should be generated
-        pca_plot = eval(self.util.config_val("EXPL", "pca", "False"))
+        pca_plot = self.util.config_val_bool("EXPL", "pca", False)
         if pca_plot:
             target_column = self.util.config_val("DATA", "target", "emotion")
             # Decode labels if they were encoded
@@ -780,7 +769,6 @@ class Experiment:
         if save:
             # save the experiment for future use
             self.save(self.util.get_save_name())
-            # self.save_onnx(self.util.get_save_name())
 
         # self.__collect_reports()
         self.util.print_best_results(self.reports)
@@ -880,11 +868,14 @@ class Experiment:
             f.close()
         except EOFError as eof:
             self.util.error(f"can't open file {filename}: {eof}")
+        # keep the current configuration, e.g. for the databases in DATA.tests
         tmp_dict.pop("context", None)
+        tmp_dict.pop("util", None)
         self.__dict__.update(tmp_dict)
         self.context = context
         self.context.labels = self.labels
         self._restore_targets()
+        self._keep_praat_corpus_features()
 
     def _restore_targets(self):
         """Give the context what models for several targets need, after the
@@ -893,6 +884,15 @@ class Experiment:
             self.context.target = self.target
             self.context.label_encoder = getattr(self, "label_encoder", None)
             self.context.label_encoders = getattr(self, "label_encoders", None)
+
+    def _keep_praat_corpus_features(self):
+        """Extract the praat features the loaded model was trained with."""
+        feats_type = self.context.config.get("FEATS", "type", fallback="")
+        if self.feats_train is not None and "praat" in feats_type:
+            from nkululeko.feat_extract.feats_praat import keep_corpus_features
+
+            columns = self.feats_train.columns
+            keep_corpus_features(self.context, self.util, columns)
 
     def save(self, filename):
         if self.runmgr.modelrunner.model.is_ann():
@@ -904,11 +904,11 @@ class Experiment:
             self._save_atomic(filename)
         except (TypeError, AttributeError, RuntimeError) as error:
             # Strip the un-picklable inner model(s) from every FeatureExtractor
-            # stored on the experiment. There are typically two: one set in
-            # fill_train_and_tests() and one inside Datasplitter.extract_feats().
-            # Both may hold the same kind of feat_extractor (e.g. an ONNX
-            # InferenceSession from audwav2vec2 / agender), so nulling just
-            # one isn't enough.
+            # stored on the experiment. There are typically several: one set in
+            # fill_train_and_tests(), one inside Datasplitter.extract_feats()
+            # and one per dataset. All may hold the same kind of feat_extractor
+            # (e.g. an ONNX InferenceSession from audwav2vec2 / agender), so
+            # nulling just one isn't enough.
             for fe in self._collect_feature_extractors():
                 inner = getattr(fe, "feat_extractor", None)
                 if inner is None:
@@ -917,8 +917,9 @@ class Experiment:
                     inner.model = None
                 if hasattr(inner, "model_interface"):
                     inner.model_interface = None
-                if hasattr(inner, "model_loaded"):
-                    inner.model_loaded = False
+                for flag in ("model_loaded", "model_initialized"):
+                    if hasattr(inner, flag):
+                        setattr(inner, flag, False)
             try:
                 self._save_atomic(filename)
                 self.util.warn(
@@ -951,28 +952,18 @@ class Experiment:
     def _collect_feature_extractors(self):
         """Return every FeatureExtractor reachable from `self`.
 
-        Currently looks at `self.feature_extractor` and
-        `self.datasplitter.feature_extractor`. Returns an iterable of objects
-        that may have a `feat_extractor` attribute.
+        Looks at `self.feature_extractor`, `self.datasplitter.feature_extractor`
+        and the extractor of each dataset: the datasplitter only keeps the one
+        of the last dataset. Returns an iterable of objects that may have a
+        `feat_extractor` attribute.
         """
-        seen = []
-        fe = getattr(self, "feature_extractor", None)
-        if fe is not None:
-            seen.append(fe)
-        ds = getattr(self, "datasplitter", None)
-        ds_fe = getattr(ds, "feature_extractor", None) if ds is not None else None
-        if ds_fe is not None and ds_fe is not fe:
-            seen.append(ds_fe)
-        return seen
-
-    def save_onnx(self, filename):
-        # export the model to onnx
-        model = self.runmgr.get_best_model()
-        if model.is_ann():
-            print("converting to onnx from torch")
-        else:
-            print("converting to onnx from sklearn")
-        # save the rest
-        f = open(filename, "wb")
-        pickle.dump(self.__dict__, f)
-        f.close()
+        datasplitter = getattr(self, "datasplitter", None)
+        holders = [self, datasplitter]
+        for owner in (self, datasplitter):
+            holders.extend(getattr(owner, "datasets", {}).values())
+        found = []
+        for holder in holders:
+            fe = getattr(holder, "feature_extractor", None)
+            if fe is not None and not any(fe is other for other in found):
+                found.append(fe)
+        return found

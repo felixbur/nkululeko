@@ -355,6 +355,12 @@ class AudioFeatureExtractor:
 # ## This function runs a 2-factor Principle Components Analysis (PCA) on Jitter and Shimmer
 
 
+# These features are relative to the files that are processed together, so they
+# are not comparable between training, test and single files, see
+# [FEATS] praat.corpus_features.
+CORPUS_FEATURES = ["JitterPCA", "ShimmerPCA", "pF"]
+
+
 def run_pca(df):
     # z-score the Jitter and Shimmer measurements
     measures = [
@@ -370,13 +376,14 @@ def run_pca(df):
         "apq11Shimmer",
         "ddaShimmer",
     ]
-    x = df.loc[:, measures].values
+    # a copy: missing values are replaced below
+    x = df.loc[:, measures].to_numpy(copy=True)
     # f = open('x.pickle', 'wb')
     # pickle.dump(x, f)
     # f.close()
 
     # x = StandardScaler().fit_transform(x)
-    if np.any(np.isnan(x[0])):
+    if np.isnan(x).any():
         nan_count = np.count_nonzero(np.isnan(x))
         nan_pct = 100 * nan_count / x.size
         warnings.warn(

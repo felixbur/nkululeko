@@ -56,7 +56,7 @@ class Opensmileset(Featureset):
 
         # Validate and set feature set
         if self.featset not in self.AVAILABLE_FEATURE_SETS:
-            self.util.warning(
+            self.util.warn(
                 f"Feature set '{self.featset}' might not be supported. "
                 f"Available sets: {', '.join(self.AVAILABLE_FEATURE_SETS)}"
             )
@@ -77,7 +77,7 @@ class Opensmileset(Featureset):
 
         # Validate and set feature level
         if self.featlevel not in self.AVAILABLE_FEATURE_LEVELS:
-            self.util.warning(
+            self.util.warn(
                 f"Feature level '{self.featlevel}' might not be supported. "
                 f"Available levels: {', '.join(self.AVAILABLE_FEATURE_LEVELS)}"
             )
@@ -209,6 +209,7 @@ class Opensmileset(Featureset):
                 feature_level=self.feature_level,
             )
             feats = smile.process_signal(signal, sr)
+            self.sample_columns = list(feats.columns)
             return feats.to_numpy()
         except Exception as e:
             self.util.error(f"Failed to extract features from sample: {str(e)}")
@@ -251,7 +252,7 @@ class Opensmileset(Featureset):
                 sel_feats_df[feat] = self.df[feat]
                 hit = True
             except KeyError:
-                self.util.warning(f"Feature '{feat}' not found in extracted features")
+                self.util.warn(f"Feature '{feat}' not found in extracted features")
 
         if hit:
             self.df = sel_feats_df

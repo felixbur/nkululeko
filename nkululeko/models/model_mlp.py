@@ -41,7 +41,9 @@ class MLPModel(Model):
         super().set_model_type("ann")
         self.name = "mlp"
         self.target = self.context.config["DATA"]["target"]
-        manual_seed = eval(self.util.config_val("MODEL", "random_seed", "False"))
+        manual_seed = ast.literal_eval(
+            self.util.config_val("MODEL", "random_seed", "False")
+        )
         if manual_seed:
             self.util.debug(f"seeding random to {manual_seed}")
             torch.manual_seed(int(manual_seed))
@@ -276,8 +278,10 @@ class MLPModel(Model):
     def store(self):
         torch.save(self.model.state_dict(), self.store_path)
 
-    def store_as_onnx(self):
-        pass
+    def _to_onnx(self, input_shape):
+        from nkululeko.onnx_export import mlp_to_onnx
+
+        return mlp_to_onnx(self.model, input_shape[1], is_classifier=True)
 
     def load(self, run, epoch):
         self.set_id(run, epoch)

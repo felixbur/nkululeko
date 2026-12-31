@@ -58,7 +58,7 @@ To leverage both linguistic and acoustic information:
 [FEATS]
 ; Combine BERT with OpenSMILE acoustic features
 type = ['bert', 'os']
-os.set = eGeMAPSv02
+set = eGeMAPSv02
 scale = standard
 ```
 

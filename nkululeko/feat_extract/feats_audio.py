@@ -3,6 +3,7 @@
 import subprocess
 
 import audiofile
+import audresample
 import numpy as np
 import pandas as pd
 
@@ -21,8 +22,34 @@ def read_indexed_audio(row_index, sample_rate):
     return read_audio(file, sample_rate=sample_rate)
 
 
+def to_mono(signal, sampling_rate, sample_rate):
+    """Mix the channels of a signal and resample it.
+
+    Args:
+        signal (np.ndarray): The signal, shape (channels, samples) or (samples,).
+        sampling_rate (int): Its sampling rate.
+        sample_rate (int): The wanted sampling rate.
+
+    Returns:
+        np.ndarray: Float32 signal of shape (1, samples).
+    """
+    signal = np.atleast_2d(np.asarray(signal, dtype=np.float32))
+    if signal.shape[0] > 1:
+        signal = signal.mean(axis=0, keepdims=True)
+    if sampling_rate != sample_rate:
+        signal = audresample.resample(signal, int(sampling_rate), int(sample_rate))
+    return signal
+
+
 def read_audio(file, sample_rate, offset=None, duration=None):
-    """Read audio with an ffmpeg fallback for files unsupported by libsndfile."""
+    """Read audio as mono signal with the given sampling rate.
+
+    Uses ffmpeg for files unsupported by libsndfile, e.g. some FLAC files of
+    ASVspoof 2021 ("unknown error in flac decoder").
+
+    Returns:
+        tuple: The signal of shape (1, samples) and its sampling rate.
+    """
     try:
         kwargs = {"always_2d": True}
         if offset is not None:
@@ -30,9 +57,7 @@ def read_audio(file, sample_rate, offset=None, duration=None):
         if duration is not None:
             kwargs["duration"] = duration
         signal, sampling_rate = audiofile.read(file, **kwargs)
-        if signal.shape[0] > 1:
-            signal = signal.mean(axis=0, keepdims=True)
-        return signal, sampling_rate
+        return to_mono(signal, sampling_rate, sample_rate), sample_rate
     except Exception:
         cmd = ["ffmpeg", "-v", "quiet", "-i", file]
         if offset is not None:
@@ -62,13 +87,12 @@ def read_audio(file, sample_rate, offset=None, duration=None):
 
 
 def series_to_float_df(emb_series):
-    """Convert a series of feature dictionaries to a float DataFrame."""
+    """Convert a series of feature dictionaries to a float DataFrame.
+
+    Files without features are left out, missing values are kept.
+    """
     valid = emb_series.notna()
     if not valid.all():
         emb_series = emb_series[valid]
     df = pd.DataFrame(emb_series.values.tolist(), index=emb_series.index)
-    for col in df.columns:
-        if df[col].isnull().values.any():
-            mean_val = df[col].mean()
-            df[col] = df[col].fillna(mean_val if not np.isnan(mean_val) else 0)
     return df.astype(float)

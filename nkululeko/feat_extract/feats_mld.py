@@ -59,7 +59,7 @@ class MLD_set(Featureset):
         self.util.debug("MLD extractor: checking for NANs...")
         for col in self.df.columns:
             if self.df[col].isnull().values.any():
-                self.util.debug(
+                self.util.warn(
                     f"{col} includes {self.df[col].isnull().sum()} nan,"
                     " inserting mean values"
                 )

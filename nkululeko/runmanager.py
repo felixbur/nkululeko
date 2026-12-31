@@ -58,7 +58,7 @@ class Runmanager(ContextAware):
         self.util = Util("runmanager", context=context)
         self.context = self.util.context
         self.target = self.context.config["DATA"]["target"]
-        self.split3 = eval(self.util.config_val("EXP", "traindevtest", "False"))
+        self.split3 = self.util.config_val_bool("EXP", "traindevtest", False)
 
     def _is_random_seed_set(self):
         """Check whether [MODEL] random_seed is set to a value that actually seeds.

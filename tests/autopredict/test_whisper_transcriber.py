@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from unittest.mock import Mock, patch
 
@@ -65,10 +66,11 @@ class TestTranscriber:
 
         result = transcriber.transcribe_array(signal, sampling_rate)
 
-        mock_write.assert_called_once_with(
-            "temp.wav", signal, sampling_rate, format="wav"
-        )
-        transcriber.transcribe_file.assert_called_once_with("temp.wav")
+        path = mock_write.call_args.args[0]
+        mock_write.assert_called_once_with(path, signal, sampling_rate, format="wav")
+        transcriber.transcribe_file.assert_called_once_with(path)
+        # its own temporary file, not one in the current folder
+        assert os.path.isabs(path) and not os.path.exists(path)
         assert result == "transcribed text"
 
     @patch("nkululeko.autopredict.whisper_transcriber.audiofile.read")

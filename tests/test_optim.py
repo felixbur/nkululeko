@@ -1,3 +1,5 @@
+import configparser
+
 import pytest
 import numpy as np
 from unittest.mock import MagicMock, patch
@@ -377,3 +379,19 @@ def test_parse_adm_optim_params(adm_runner):
     assert param_specs["focal.gamma"] == [2.0, 3.0]
     assert "optimizer" in param_specs
     assert param_specs["optimizer"] == ["adamw", "adam"]
+
+
+@pytest.mark.parametrize("tuned", ["weights", "KNN_weights", "knn_weights"])
+@pytest.mark.parametrize("configured", ["weights", "KNN_weights"])
+def test_tuned_knn_weights_replace_configured_ones(tuned, configured):
+    """Both names are the same option, the tuned value must be used."""
+    from nkululeko.models.model_knn import get_knn_weights
+    from nkululeko.utils.util import Util
+
+    config = configparser.ConfigParser()
+    config.read_dict({"EXP": {}, "MODEL": {"type": "knn", configured: "uniform"}})
+    runner = OptimizationRunner.__new__(OptimizationRunner)
+    runner.config, runner.model_type, runner.random_state = config, "knn", 1
+    runner._update_traditional_ml_params({tuned: "distance"})
+    util = Util("test", context=ExperimentContext(config=config, module="test"))
+    assert get_knn_weights(util) == "distance"

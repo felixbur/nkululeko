@@ -8,6 +8,7 @@ import sys
 
 from nkululeko.nkululeko import doit as nkulu
 from nkululeko.predict import do_test as test_mod
+from nkululeko.utils.files import temporary_config
 
 
 def run_flags_experiments(config_file, module="nkululeko"):
@@ -294,7 +295,7 @@ def _run_single_flags_experiment(base_experiment, combo, config, module="nkulule
         from nkululeko.utils.util import Util
 
         util = Util("flags")
-        shap = eval(util.config_val("EXPL", "shap", "False"))
+        shap = util.config_val_bool("EXPL", "shap", False)
         if shap:
             experiment.init_runmanager()
             experiment.runmgr.do_runs()
@@ -332,7 +333,7 @@ def doit(cla):
         action="append",
     )
     parser.add_argument("--model", default="xgb", help="The model type")
-    parser.add_argument("--feat", default="['os']", help="The feature type")
+    parser.add_argument("--feat", default="os", help="The feature type")
     parser.add_argument("--set", help="The opensmile set")
     parser.add_argument("--target", help="The target designation")
     parser.add_argument("--epochs", help="The number of epochs")
@@ -416,21 +417,14 @@ def doit(cla):
     if args.scale is not None:
         config["FEATS"]["scale"] = args.scale
 
-    tmp_config = "tmp.ini"
-    with open(tmp_config, "w") as tmp_file:
-        config.write(tmp_file)
-
     result, last_epoch = 0, 0
-    if nkulu_mod == "nkulu":
-        result, last_epoch = nkulu(tmp_config)
-    elif nkulu_mod == "test":
-        result, last_epoch = test_mod(tmp_config, "test_results.csv")
-    else:
-        print(f"ERROR: unknown module: {nkulu_mod}, should be [nkulu | test]")
-
-    # Clean up
-    if os.path.exists(tmp_config):
-        os.remove(tmp_config)
+    with temporary_config(config) as tmp_config:
+        if nkulu_mod == "nkulu":
+            result, last_epoch = nkulu(tmp_config)
+        elif nkulu_mod == "test":
+            result, last_epoch = test_mod(tmp_config, "test_results.csv")
+        else:
+            print(f"ERROR: unknown module: {nkulu_mod}, should be [nkulu | test]")
 
     return result, last_epoch
 

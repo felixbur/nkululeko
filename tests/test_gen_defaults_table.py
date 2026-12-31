@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import pathlib
+import subprocess
 
 import pytest
 
@@ -32,9 +33,7 @@ def _rows_from_source(gdt, source):
 
 class TestConfigValVisitor:
     def test_extracts_literal_section_key_default(self, gdt):
-        rows = _rows_from_source(
-            gdt, "self.util.config_val('MODEL', 'n_jobs', '8')\n"
-        )
+        rows = _rows_from_source(gdt, "self.util.config_val('MODEL', 'n_jobs', '8')\n")
         assert len(rows) == 1
         row = rows[0]
         assert row["method"] == "config_val"
@@ -44,9 +43,7 @@ class TestConfigValVisitor:
         assert row["default_is_literal"] is True
 
     def test_non_literal_default_rendered_as_source(self, gdt):
-        rows = _rows_from_source(
-            gdt, "self.util.config_val('MODEL', 'device', cuda)\n"
-        )
+        rows = _rows_from_source(gdt, "self.util.config_val('MODEL', 'device', cuda)\n")
         assert len(rows) == 1
         assert rows[0]["default"] == "cuda"
         assert rows[0]["default_is_literal"] is False
@@ -162,6 +159,36 @@ class TestScanRealCodebase:
         files = gdt.tracked_python_files()
         assert len(files) > 100
         assert all(f.startswith("nkululeko/") and f.endswith(".py") for f in files)
+
+    def test_file_with_merge_conflict_is_listed_once(self, gdt, tmp_path, monkeypatch):
+        """git ls-files shows such a file once for each version (#529)."""
+
+        def git(*args, check=True):
+            identity = ["-c", "user.name=test", "-c", "user.email=test@example.org"]
+            subprocess.run(
+                ["git", *identity, *args],
+                cwd=tmp_path,
+                check=check,
+                capture_output=True,
+            )
+
+        module = tmp_path / "nkululeko" / "module.py"
+        module.parent.mkdir()
+        git("init")
+        git("checkout", "-b", "ours")
+        for branch in ("base", "theirs", "ours"):
+            if branch == "theirs":
+                git("checkout", "-b", "theirs")
+            elif branch == "ours":
+                git("checkout", "ours")
+            module.write_text(f"name = '{branch}'\n")
+            git("add", "-A")
+            git("commit", "-m", branch)
+        git("merge", "theirs", check=False)
+        assert "<<<<<<<" in module.read_text()
+
+        monkeypatch.setattr(gdt, "REPO_ROOT", tmp_path)
+        assert gdt.tracked_python_files() == ["nkululeko/module.py"]
 
     def test_scan_finds_known_call_sites(self, gdt):
         rows = gdt.scan()

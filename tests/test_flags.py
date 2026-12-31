@@ -6,6 +6,8 @@ import pickle
 import pytest
 from unittest.mock import patch, MagicMock
 
+from nkululeko.utils.pickle_integrity import save_checksum, verify_checksum
+
 
 class DummyFeats:
     def __init__(self, shape):
@@ -303,10 +305,32 @@ def test_get_importance_caches_result(tmp_path):
         sentinel = np.array([99.0, 99.0])
         with open(cache_path, "wb") as f:
             pickle.dump(sentinel, f)
+        save_checksum(cache_path)
         importance2 = analyser._get_importance(model, permutation=False)
 
     assert importance1 is not None
     np.testing.assert_array_equal(importance2, sentinel)
+
+
+def test_get_importance_ignores_cache_with_wrong_checksum(tmp_path):
+    """A changed cache file must not be unpickled, the values are recomputed."""
+    from sklearn.tree import DecisionTreeClassifier
+
+    analyser = _make_analyser(tmp_path)
+    model = DecisionTreeClassifier(random_state=0, ccp_alpha=0.0)
+
+    with (
+        patch.object(analyser.util, "get_path", return_value=str(tmp_path) + "/"),
+        patch.object(analyser.util, "warn") as warn,
+    ):
+        importance1 = analyser._get_importance(model, permutation=False)
+        cache_path = tmp_path / "cache" / "importance_DecisionTreeClassifier.pkl"
+        cache_path.write_bytes(pickle.dumps(np.array([99.0, 99.0])))
+        importance2 = analyser._get_importance(model, permutation=False)
+
+    np.testing.assert_array_equal(importance2, importance1)
+    assert "Checksum mismatch" in warn.call_args[0][0]
+    verify_checksum(str(cache_path))
 
 
 def test_get_importance_perm_separate_cache(tmp_path):
@@ -339,8 +363,29 @@ def test_get_importance_log_reg_cached(tmp_path):
         sentinel = np.array([42.0, 42.0])
         with open(cache_path, "wb") as f:
             pickle.dump(sentinel, f)
+        save_checksum(cache_path)
         importance2 = analyser._get_importance(model, permutation=False)
 
     assert importance is not None
     assert importance.shape == (2,)  # two features
     np.testing.assert_array_equal(importance2, sentinel)
+
+
+@pytest.mark.parametrize("args, feats", [([], "['os']"), (["--feat", "praat"], "['praat']")])
+def test_config_of_a_single_experiment(args, feats, tmp_path):
+    """The default feature type gave "['['os']']", which can't be parsed."""
+    from nkululeko import flags
+
+    config_file = tmp_path / "exp.ini"
+    config_file.write_text("[EXP]\nname = x\n[DATA]\n[FEATS]\n[MODEL]\n")
+    seen = {}
+
+    def fake_nkulu(tmp_config):
+        config = configparser.ConfigParser()
+        config.read(tmp_config)
+        seen["feats"] = config["FEATS"]["type"]
+        return 0.5, 1
+
+    with patch.object(flags, "nkulu", fake_nkulu):
+        assert flags.doit(["--config", str(config_file), *args]) == (0.5, 1)
+    assert seen["feats"] == feats
