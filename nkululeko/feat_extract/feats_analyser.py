@@ -246,7 +246,9 @@ class FeatureAnalyser(ContextAware):
                 elif model_s == "knn":
                     from sklearn.neighbors import KNeighborsClassifier
 
-                    method = self.util.config_val("MODEL", "KNN_weights", "uniform")
+                    from nkululeko.models.model_knn import get_knn_weights
+
+                    method = get_knn_weights(self.util)
                     k = int(self.util.config_val("MODEL", "K_val", "5"))
                     model = KNeighborsClassifier(
                         n_neighbors=k, weights=method
@@ -295,7 +297,9 @@ class FeatureAnalyser(ContextAware):
                 if model_s == "knn_reg":
                     from sklearn.neighbors import KNeighborsRegressor
 
-                    method = self.util.config_val("MODEL", "KNN_weights", "uniform")
+                    from nkululeko.models.model_knn import get_knn_weights
+
+                    method = get_knn_weights(self.util)
                     k = int(self.util.config_val("MODEL", "K_val", "5"))
                     model = KNeighborsRegressor(
                         n_neighbors=k, weights=method

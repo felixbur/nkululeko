@@ -808,6 +808,9 @@ class OptimizationRunner:
         # For optimization, we set the specific parameter values directly
         # rather than using the tuning mechanism
         for param_name, param_value in params.items():
+            if param_name.lower() == "knn_weights":
+                # the older name, weights in the configuration would override it
+                self.config["MODEL"].pop("weights", None)
             self.config["MODEL"][param_name] = str(param_value)
 
         # Always add random_state to model configuration for consistency and reproducibility

@@ -96,8 +96,9 @@ def test_one_file_does_not_switch_off_the_pca(missing):
     assert (result != 0).all().all()
 
 
+@pytest.mark.parametrize("configured", [{}, {"praat.corpus_features": "True"}])
 @pytest.mark.parametrize("columns", [["f1_mean"], ["f1_mean", "pF"]])
-def test_loaded_experiment(tmp_path, columns):
+def test_loaded_experiment(tmp_path, columns, configured):
     """The option is set in the current config, not in the one of the training."""
     trained = {
         "util": Util("test", context=_context(tmp_path)),
@@ -107,26 +108,28 @@ def test_loaded_experiment(tmp_path, columns):
     file = tmp_path / "exp.pkl"
     file.write_bytes(pickle.dumps(trained))
     expr = Experiment.__new__(Experiment)
-    expr.context = _context(tmp_path)
+    expr.context = _context(tmp_path, **configured)
     expr.util = Util("experiment", context=expr.context)
     expr.load(str(file))
     kept = expr.context.config["FEATS"].get("praat.corpus_features", "False")
     assert kept == str("pF" in columns)
 
 
+@pytest.mark.parametrize("configured", ["False", "True"])
 @pytest.mark.parametrize("columns", [["f1_mean"], ["f1_mean", "pF"], None])
-def test_bundle(tmp_path, monkeypatch, columns):
+def test_bundle(tmp_path, monkeypatch, columns, configured):
     from nkululeko import feature_extractor, infer
 
     monkeypatch.setattr(feature_extractor, "FeatureExtractor", lambda *a, **k: a_set)
     a_set = SimpleNamespace(extract=lambda: "features")
-    context = _context(tmp_path)
+    context = _context(tmp_path, **{"praat.corpus_features": configured})
     bundle = {"feature_schema": columns and {"columns": columns}, "manifest": {}}
     util = Util("test", context=context)
     file = "data/test/audio/03a01Fa.wav"
     assert infer._extract_features([file], bundle, util) == "features"
-    kept = context.config["FEATS"].get("praat.corpus_features", "False")
-    assert kept == str("pF" in (columns or []))
+    kept = context.config["FEATS"]["praat.corpus_features"]
+    # without the names of the features, the option stays as it is
+    assert kept == (str("pF" in columns) if columns else configured)
 
 
 @pytest.mark.parametrize("stored", [False, True])

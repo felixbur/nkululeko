@@ -182,6 +182,14 @@ class TestFeatureSettings:
             **expected,
         }
 
+    def test_config_without_feats_section(self, tmp_path):
+        from nkululeko.bundle import _feature_settings
+
+        util = _real_util(tmp_path, {})
+        util.config.remove_section("FEATS")
+        expected = {"set": "eGeMAPSv02", "level": "functionals"}
+        assert _feature_settings(util, ["os"]) == expected
+
     @pytest.mark.parametrize(
         "options",
         [
@@ -429,6 +437,14 @@ class TestEncoding:
         self._bundle(tmp_path, encoding, labels)
         bundle = _load_bundle(str(tmp_path))
         assert bundle["config"]["DATA"]["labels"] == str(labels)
+
+    def test_unknown_encoding(self, tmp_path, capsys):
+        from nkululeko.infer import _load_bundle
+
+        self._bundle(tmp_path, "cp932", ["ー"])
+        with pytest.raises(SystemExit):
+            _load_bundle(str(tmp_path))
+        assert "UTF-8" in capsys.readouterr().err
 
     def test_export(self, tmp_path, monkeypatch):
         """Export with a default encoding that does not know the labels."""

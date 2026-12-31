@@ -72,7 +72,8 @@ def _feature_settings(util, feats_type):
     if "os" in prefixes:
         settings["set"] = util.config_val("FEATS", "set", "eGeMAPSv02")
         settings["level"] = util.config_val("FEATS", "level", "functionals")
-    for key, value in util.config["FEATS"].items():
+    options = util.config["FEATS"] if "FEATS" in util.config else {}
+    for key, value in options.items():
         prefix, dot, _ = key.partition(".")
         general = key in ("set", "level", "pooling", "nan_strategy")
         if general or (dot and prefix in prefixes):

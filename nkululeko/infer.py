@@ -136,7 +136,13 @@ def _load_bundle(bundle_dir):
         found = config.read(ini_path, encoding="utf-8")
     except UnicodeDecodeError:
         # older versions used the default encoding of the system, on Windows cp1252
-        found = config.read(ini_path, encoding="cp1252")
+        try:
+            found = config.read(ini_path, encoding="cp1252")
+        except UnicodeDecodeError:
+            _fail(
+                f"unknown encoding of the bundle inference config: {ini_path}, "
+                "please convert the file to UTF-8"
+            )
     if not found:
         _fail(f"could not read bundle inference config: {ini_path}")
 

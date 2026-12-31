@@ -212,9 +212,9 @@ The format is shared with [Sherox](https://github.com/bagustris/sherox), a tool 
 | `[MODEL] nan_strategy` | `zero`, `drop` | `mean`, `median` (the fill values are not stored) |
 | `[FEATS] nan_strategy`, for `praat`, `voicesauce`, `import`, `sptk`, `lfcc` and `cqcc` | `zero`, `drop` | `mean`, `median` |
 
-Before writing the bundle, the exporter predicts up to 256 training samples with both the trained model and the graph. If the results differ by more than 0.0001, or a predicted class differs, it stops and writes nothing. This is currently the case for `knn` with `KNN_weights = distance`, which the converter does not reproduce.
+Before writing the bundle, the exporter predicts up to 256 training samples with both the trained model and the graph. If the results differ by more than 0.0001, or a predicted class differs, it stops and writes nothing. This is currently the case for `knn` with `weights = distance`, which the converter does not reproduce.
 
-For `knn` and `knn_reg`, a sample can have several training samples at exactly the same distance, for example if the training data contains duplicates. ONNX Runtime and scikit-learn may then choose different neighbours, so that single predictions differ.
+For `knn` and `knn_reg`, a sample can have several training samples at exactly the same distance, for example if the training data contains duplicates. ONNX Runtime and scikit-learn may then choose different neighbours, so that single predictions differ. Such samples are left out of the comparison. If this applies to all of them, the bundle is written with a warning that the predictions could not be compared.
 
 For `svm`, the predicted class is not always the most probable one: scikit-learn estimates the probabilities separately from the decision. The graph therefore has a second output `label` with the class that the experiment reports.
 

@@ -215,6 +215,12 @@ class TestOptions(WithModel):
         model, _ = self._model(tmp_path, {}, model_class=model_class)
         assert model.clf.weights == "uniform"
 
+    @pytest.mark.parametrize("model_class", [KNN_model, KNN_reg_model])
+    def test_knn_weights_wins_over_older_name(self, tmp_path, model_class):
+        options = {"weights": "distance", "KNN_weights": "uniform"}
+        model, _ = self._model(tmp_path, options, model_class=model_class)
+        assert model.clf.weights == "distance"
+
     def test_tuned_knn_weights(self, tmp_path):
         options = {
             "tuning_params": "['weights']",

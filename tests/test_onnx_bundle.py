@@ -511,6 +511,45 @@ def test_knn_with_duplicates_in_training_data(tmp_path):
     )
 
 
+class TestOnlyTiedNeighbours:
+    """All probed samples have several equally distant neighbours."""
+
+    def _trained(self, tmp_path, name):
+        trained = Trained(tmp_path / "root", name, scale=None, model={"K_val": "1"})
+        feats = trained.expr.feats_train.values
+        labels = trained.model.clf._y.ravel()
+        trained.model.clf.fit(np.vstack([feats, feats]), np.r_[labels, labels])
+        return trained
+
+    @pytest.mark.parametrize("name", ["knn", "knn_reg"])
+    def test_export(self, tmp_path, monkeypatch, name):
+        warnings = []
+        monkeypatch.setattr(Util, "warn", lambda self, text: warnings.append(text))
+        trained = self._trained(tmp_path, name)
+        bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+        assert any("equally distant" in text for text in warnings)
+        assert len(predict_onnx(trained.held_out.fillna(0), bundle)) == 40
+
+    def test_graph_with_other_outputs(self, tmp_path, monkeypatch):
+        """What does not depend on the neighbours is still checked."""
+        trained = self._trained(tmp_path, "knn")
+        other = Trained(tmp_path / "root", "knn", scale=None, n_classes=2).model.clf
+        convert = __import__("nkululeko.onnx_export", fromlist=["x"]).sklearn_to_onnx
+        monkeypatch.setattr(
+            "nkululeko.onnx_export.sklearn_to_onnx",
+            lambda clf, shape: convert(other, shape),
+        )
+        with pytest.raises(NkululukoError, match="does not reproduce"):
+            trained.export(tmp_path / "bundle")
+
+
+def test_config_without_feats_section(tmp_path):
+    trained = Trained(tmp_path / "root", "svm")
+    trained.context.config.remove_section("FEATS")
+    bundle = _load_bundle(trained.export(tmp_path / "bundle"))
+    assert bundle["config"]["FEATS"]["set"] == "eGeMAPSv02"
+
+
 def test_training_targets_are_not_exported(tmp_path):
     """The "labels" of a regression experiment are its training targets."""
     trained = Trained(tmp_path / "root", "svr")
@@ -750,6 +789,37 @@ class TestLoadRefused:
             manifest["onnx"]["outputs"][1]["dtype"] = "float32"
 
         assert "output of the graph" in damaged(change)
+
+    @pytest.mark.parametrize("name", ["input", "probabilities", "label"])
+    def test_number_of_dimensions(self, damaged, monkeypatch, name):
+        """Manifest and graph agree on a shape that no prediction can have."""
+        import nkululeko.onnx_bundle as onnx_bundle
+
+        shape = [None, 1] if name == "label" else [None]
+        open_session = onnx_bundle._session
+
+        def session(model):
+            real = open_session(model)
+            tensors = [
+                SimpleNamespace(
+                    name=t.name,
+                    type=t.type,
+                    shape=shape if t.name == name else t.shape,
+                )
+                for t in [*real.get_inputs(), *real.get_outputs()]
+            ]
+            return SimpleNamespace(
+                get_inputs=lambda: tensors[:1], get_outputs=lambda: tensors[1:]
+            )
+
+        def change(manifest, _):
+            onnx = manifest["onnx"]
+            for tensor in [onnx["input"], *onnx["outputs"]]:
+                if tensor["name"] == name:
+                    tensor["shape"] = shape
+
+        monkeypatch.setattr(onnx_bundle, "_session", session)
+        assert "dimension" in damaged(change)
 
     def test_repeated_class_id(self, damaged):
         def change(manifest, _):

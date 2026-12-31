@@ -22,6 +22,13 @@ from nkululeko.utils.pickle_integrity import (
 from nkululeko.utils.util import Util
 
 
+def get_tuning_params(util):
+    """Return the names listed in [MODEL] tuning_params."""
+    tuning_params = util.config_val("MODEL", "tuning_params", False)
+    # the text "False" switches it off
+    return (ast.literal_eval(tuning_params) or []) if tuning_params else []
+
+
 def _finite_gradients(optimizer):
     """True if no gradient of the optimizer's parameters is NaN/inf."""
     import torch
@@ -507,9 +514,7 @@ class Model(ContextAware):
 
     def _tuning_params(self):
         """Return the names listed in [MODEL] tuning_params."""
-        tuning_params = self.util.config_val("MODEL", "tuning_params", False)
-        # the text "False" switches it off
-        return (ast.literal_eval(tuning_params) or []) if tuning_params else []
+        return get_tuning_params(self.util)
 
     def _warn_no_tuning(self, option):
         """Warn that a kind of evaluation does not search for parameters."""

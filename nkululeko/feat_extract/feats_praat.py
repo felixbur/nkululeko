@@ -11,16 +11,20 @@ from nkululeko.feat_extract.featureset import Featureset
 
 
 def keep_corpus_features(context, util, trained_columns):
-    """Use JitterPCA, ShimmerPCA and pF if a model was trained with them.
+    """Use JitterPCA, ShimmerPCA and pF only if a model was trained with them.
 
-    Without these features, the number of features would not fit the model.
+    Otherwise, the number of features would not fit the model, whatever
+    [FEATS] praat.corpus_features is in the current configuration.
     They are left out by default since they depend on the other files.
 
     Args:
         context: The context of the experiment or bundle, its config is changed.
         util: Used for the warning.
-        trained_columns: Names of the features the model was trained with.
+        trained_columns: Names of the features the model was trained with. If
+            there are none, the option is not changed.
     """
+    if len(trained_columns) == 0:
+        return
     used = [n for n in feats_praat_core.CORPUS_FEATURES if n in trained_columns]
     if used:
         context.config["FEATS"]["praat.corpus_features"] = "True"
@@ -30,6 +34,17 @@ def keep_corpus_features(context, util, trained_columns):
             " from the experiment. Training the model again without them avoids"
             " this, see [FEATS] praat.corpus_features."
         )
+    elif _uses_corpus_features(util):
+        context.config["FEATS"]["praat.corpus_features"] = "False"
+        util.warn(
+            "[FEATS] praat.corpus_features = True is ignored, because the model"
+            " was trained without these features."
+        )
+
+
+def _uses_corpus_features(util):
+    keep = util.config_val("FEATS", "praat.corpus_features", "False")
+    return str(keep).strip().lower() == "true"
 
 
 class PraatSet(Featureset):
@@ -45,13 +60,12 @@ class PraatSet(Featureset):
         self.print_feats = (
             self.util.config_val("FEATS", "print_feats", "False").lower() == "true"
         )
-        keep = self.util.config_val("FEATS", "praat.corpus_features", "False")
         listed = [
             str(self.util.config_val("FEATS", key, ""))
             for key in ("features", "praat.features")
         ]
         self.unused_features = []
-        if str(keep).strip().lower() != "true":
+        if not _uses_corpus_features(self.util):
             self.unused_features = [
                 name
                 for name in feats_praat_core.CORPUS_FEATURES

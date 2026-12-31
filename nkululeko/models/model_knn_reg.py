@@ -3,6 +3,7 @@
 from sklearn.neighbors import KNeighborsRegressor
 
 from nkululeko.models.model import Model
+from nkululeko.models.model_knn import get_knn_weights
 
 
 class KNN_reg_model(Model):
@@ -13,11 +14,7 @@ class KNN_reg_model(Model):
     def __init__(self, df_train, df_test, feats_train, feats_test):
         super().__init__(df_train, df_test, feats_train, feats_test)
         self.name = "knn_reg"
-        method = "uniform"
-        if "weights" not in self._tuning_params():
-            # KNN_weights is the older name
-            method = self.util.config_val("MODEL", "weights", method)
-            method = self.util.config_val("MODEL", "KNN_weights", method)
+        method = get_knn_weights(self.util)
         k = int(self.util.config_val("MODEL", "K_val", "5"))
         self.clf = KNeighborsRegressor(
             n_neighbors=k, weights=method

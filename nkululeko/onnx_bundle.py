@@ -208,21 +208,29 @@ def _verify(util, graph_bytes, model, clf, scaler, raw, class_ids):
 
     Both the probabilities (or values) and the final classes are compared,
     because the classes of an SVM do not follow from its probabilities.
+    If all samples have tied neighbours, only the shape of the output is checked.
     """
     # like nkululeko.infer: scale, then replace NaN by zero
     feats = raw if scaler is None else scaler.transform(raw)
     feats = np.nan_to_num(feats, nan=0.0)
+    clear = np.ones(len(feats), dtype=bool)
     if not model.is_ann():
         clear = ~_tied_neighbours(clf, feats)
+    only_tied = not clear.any()
+    if not only_tied:
         feats, raw = feats[clear], raw[clear]
-    same = len(feats) > 0
-    if same:
-        is_classifier = class_ids is not None
-        expected, expected_ids = _native_outputs(model, clf, feats, is_classifier)
-        actual, *label = _session(graph_bytes).run(None, {onnx_export.INPUT_NAME: raw})
-        same = actual.shape == expected.shape and np.allclose(
-            actual, expected, rtol=TOLERANCE, atol=TOLERANCE
+    is_classifier = class_ids is not None
+    expected, expected_ids = _native_outputs(model, clf, feats, is_classifier)
+    actual, *label = _session(graph_bytes).run(None, {onnx_export.INPUT_NAME: raw})
+    same = actual.shape == expected.shape
+    if same and only_tied:
+        util.warn(
+            "The predictions of the ONNX graph could not be compared with the "
+            "trained model: all tested samples have several equally distant "
+            "neighbours, probably because of duplicates in the training data."
         )
+        return
+    same = same and np.allclose(actual, expected, rtol=TOLERANCE, atol=TOLERANCE)
     if same and is_classifier:
         ids = label[0] if label else np.asarray(class_ids)[actual.argmax(axis=1)]
         undecided = _undecided(clf, feats, expected, uses_votes=bool(label))
@@ -249,7 +257,8 @@ def _feature_settings(util, feats_type):
     if "os" in prefixes:
         # state the defaults, other tools don't know them
         settings = {"set": "eGeMAPSv02", "level": "functionals"}
-    for key, value in util.config["FEATS"].items():
+    options = util.config["FEATS"] if "FEATS" in util.config else {}
+    for key, value in options.items():
         prefix, dot, _ = key.partition(".")
         if key not in FEATURE_OPTIONS and not (dot and prefix in prefixes):
             continue
@@ -528,6 +537,13 @@ def _artifact(bundle_dir, manifest, key):
 def _check_tensor(what, declared, actual):
     """Compare the manifest entry of a graph input or output with the graph."""
     shape = [d if isinstance(d, int) else None for d in actual.shape]
+    # one label per sample, else one row per sample
+    n_dims = 1 if declared.get("role") == "label" else 2
+    if len(shape) != n_dims:
+        raise BundleError(
+            f"the {what} {actual.name} of the graph has the shape {shape}, "
+            f"expected {n_dims} dimension(s)"
+        )
     dtype = "int64" if declared.get("role") == "label" else "float32"
     if (declared["name"], declared["shape"], declared["dtype"], actual.type) != (
         actual.name,
